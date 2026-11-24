@@ -1,0 +1,405 @@
+# ==============================================================================.
+# SOBRE -------
+# ==============================================================================.
+
+## Script criado para calcular indicadores de equidade i) de ativos e ii) de ingressos
+
+## Relatórios de referência:
+
+# 1. https://painelmonitoramento-dev.dth.api.gov.br/relatorios/indicador_11_equidade_distribuicao.html
+# 2. https://painelmonitoramento-dev.dth.api.gov.br/relatorios/indicador_17_equidade_ingressos.html
+
+## Indicadores associados:
+
+# equidade de estatutários ativos: 11, 92, 93
+# equidade de estatutários ingressantes: 17, 94, 95
+
+
+# ==============================================================================.
+# A. CONFIGURAÇÕES INICIAIS E BIBLIOTECAS -------
+# ==============================================================================.
+
+rm(list = ls()); gc()
+# abre pacotes-------------------------------------------------------------
+
+library(dplyr)
+library(data.table)
+library(reticulate)
+library(sparklyr)
+library(stringr)
+library(lubridate)
+library(DBI)
+library(sparklyr)
+library(stringr)
+library(reticulate)
+library(janitor)
+library(readxl)
+library(geobr)
+library(basedosdados)
+
+# objetos e diretório  --------------------------------------------------------
+output_pfgp <- file.path('data-raw','data_pfgp')
+dir.create(output_pfgp,showWarnings = F)
+
+
+# ==============================================================================.
+# B. CONEXÃO as fontes de dados -------
+# ==============================================================================.
+
+use_virtualenv(Sys.getenv("venv_path"), required = TRUE)
+sc <- spark_connect(
+  master     = Sys.getenv("master"),
+  method     = Sys.getenv("method"),
+  cluster_id = Sys.getenv("cluster_id"),
+  token      = Sys.getenv("token_databricks3"),
+  envname    = Sys.getenv("venv_path")
+)
+
+# ==============================================================================.
+# C. Representatividade no LideraGov ----
+# ==============================================================================.
+
+#### > extração dados LideraGov -----
+
+participantes <- spark_read_parquet(
+  sc,
+  name = "tmp_parquet_abfss",
+  # path = "abfss://ouro@stomgiprd.dfs.core.windows.net/BD_LIDERAGOV/fato_servidor_lidera_gov/"
+  path = "abfss://ouro@stomgiprd.dfs.core.windows.net/BD_LIDERAGOV/infos_lidera_gov/")
+
+## meses do lideraGov (para extrair do Tabelão)
+datas_lidera <- participantes %>%
+  select(mes) %>%
+  distinct() %>%
+  collect() %>%
+  unlist() %>%
+  as.Date("%d/%m/%Y")
+
+## considerando data de 'egressão' 6 meses após
+meses_lideragov <- format(datas_lidera + months(6),"%Y%m") %>% as.character()
+
+#### > extração dos tabelões no SIAPE -----
+
+## agregados mínimos para os indicadores
+agreg_min <- c(# "CO_ORGAO",
+  # "SG_ORGAO",
+  # "NO_ORGAO",
+  # "NO_NATUREZA_JURIDICA",
+  'pcd',
+  'NO_COR_ORIGEM_ETNICA',
+  'CO_SEXO'
+  ) %>%
+  tolower()
+
+
+
+
+## caminho para os tabelões no databricks
+path_tabeloes <- "/Volumes/mgi-bronze/raw_data_volumes/mgi/DIGID/CGINF/01.Bases_SAS/COEST/tabelao_csv/"
+
+## listando tabelões disponíveis no datalake
+DBI::dbGetQuery(
+  sc,
+  paste0("LIST '",path_tabeloes,"'")
+) -> lista_de_tabeloes
+
+meses_tabeloes <- str_extract_all(lista_de_tabeloes$name,"20[0-9]{0,4}") %>% unlist %>% unique
+
+## captando meses correspondentes ao último mês de cada ano e último do ano corrente
+ano_cor <- year(Sys.Date())
+ultimo_mes <- grep(paste0("^",ano_cor),meses_tabeloes,value = T) %>% max()
+meses_analise <- intersect(meses_tabeloes,meses_lideragov) %>% as.integer()
+
+
+## Rodando consulta para cada mês
+lista_orgaos <- list()
+
+ti <- Sys.time()
+ativos_equidade_list <-
+  sapply(meses_analise,
+         function(m){
+           cat("Conectando tabelão de ",m,"\n")
+           df_tabelao <- spark_read_csv(
+             sc,
+             name = "tabelao2",
+             path = paste0(path_tabeloes,"VW001_TABELAO_SERV_",m,".csv")) %>%
+             janitor::clean_names()
+
+           colunas_dispoiniveis <- colnames(df_tabelao)
+
+           # se lista é uma string só, separador tá errado, tentando outro
+           if(length(colunas_dispoiniveis) == 1){
+             cat("Conectando tabelão de ",m,"\n")
+             df_tabelao <- spark_read_csv(
+               sc,
+               name = "tabelao2",
+               delimiter = ";", # mudando separador aqui
+               path = paste0(path_tabeloes,"VW001_TABELAO_SERV_",m,".csv")) %>%
+               janitor::clean_names()
+
+             colunas_dispoiniveis <- colnames(df_tabelao)
+
+           }
+
+           # return(colunas_dispoiniveis)})
+
+           lista_orgaos[[m]] <<- df_tabelao %>%
+             select(compet,co_orgao,no_orgao,sg_orgao) %>%
+             collect %>%
+             unique()
+
+           cat("Filtro PEP e removendo duplicatas\n\n")
+           ativos_equidade <-
+             df_tabelao %>%
+             mutate(filtro_tabelao = var_0001_situacao %in% 'ATIVO' & var_0048_qtd_serv_p %in% c('1',1),
+                    pcd = ifelse(co_grupo_deficiencia_fisica %in% 0,
+                                 "Pessoa SEM deficiência",
+                                 "Pessoa COM deficiência")) %>%
+             select(
+               compet,
+               nu_cpf,
+               no_servidor,
+               filtro_tabelao,
+               one_of(c(agreg_min))
+             ) %>%
+             distinct()
+
+           cat("Removendo duplicatas do Lideragov")
+           lideragov_nodup <-
+             participantes %>%
+             select(nu_cpf,
+                    no_servidor,
+                    edicao,
+                    mes) %>%
+             mutate(compet =
+                      paste0(substr(mes,7,10),
+                             substr(mes,4,5)) %>%
+                      as.integer()) %>%
+             distinct()%>%
+             filter(compet <= m)
+
+           cat("Join com relação do LideraGov\n\n")
+           ativos_lidera <- left_join(ativos_equidade,
+                                      lideragov_nodup,
+                                      by = 'nu_cpf')  %>%
+             mutate(lidera = !is.na(compet_y)) %>%
+             filter(filtro_tabelao | lidera)
+
+           cat("Agregando\n\n")
+           ativos_lidera  %>%
+             group_by(
+               across(
+                 all_of(
+                   c('compet_x',
+                     'filtro_tabelao',
+                     'lidera',
+                     agreg_min)
+                   )
+                 )
+               ) %>%
+             summarise(n = n_distinct(nu_cpf)) %>%
+             collect() %>%
+             setDT() -> tb_lidera
+           Sys.sleep(10)
+           return(tb_lidera)
+           },
+         simplify = F)
+(tf <- difftime(Sys.time(),ti,units = "secs"))
+
+# juntando todas as competências
+lidera_equidade_tab <- rbindlist(ativos_equidade_list,fill = T)
+lista_orgaos_tab <- rbindlist(lista_orgaos,fill = T)
+
+
+
+#### > ajustes nas variáveis ----
+
+# compatibilizações de colunas
+lidera_equidade_tab[,`:=`(
+
+  # sexo como 'Homens' ou 'Mulheres
+  sexo = ifelse(co_sexo == "F","Mulheres","Homens"),
+
+
+  ## cor/origem étnica agregando pretos e pardos em negros
+  no_cor_origem_etnica_ag = ifelse(no_cor_origem_etnica %in% c("PRETA","PARDA"),
+                                   "NEGRA",
+                                   no_cor_origem_etnica)
+)]
+
+
+# renomeando competencia
+setnames(lidera_equidade_tab,"compet_x","compet")
+
+
+# termos que significam NA como NA
+categorias_interesse <- setdiff(names(lidera_equidade_tab),
+                                c('compet','lidera','n')
+                                )
+
+lidera_equidade_tab[,c(categorias_interesse) :=
+                      lapply(.SD,function(x){
+                        ifelse(x %in% c(NA,'NAO_SE_APLICA','N�O INFORMADO'),
+                               NA,
+                               x)
+                      }),
+                    .SDcols = categorias_interesse
+                    ]
+
+
+
+#### >  equidades, proporções e chi-quadrados cruzados -----
+
+## função para agregar nas variáveis de interesse e juntar com lidera
+agrega_junta_lidera <- function(dt_siape,dt_lidera,vars.v,cruzados = T){
+  if(cruzados){
+    # agregando siape
+    dt_siape_ag <- dt_siape[,.(n_siape = sum(n,na.rm = T)),
+                            by = c('compet',vars.v)] %>%
+      # percentuais no SIAPE
+      .[,`:=`(p_siape = n_siape/sum(n_siape)),.(compet)]
+
+    # agregando lidera
+    dt_lidera_ag <- dt_lidera[,.(n_lidera = sum(n,na.rm = T)),
+                            by = c(compet,vars.v)] %>%
+      # percentuais no lidera
+      .[,`:=`(p_lidera = n_lidera/sum(n_lidera,na.rm = T))]
+
+    # juntando
+    dt_ag <- left_join(dt_siape_ag,dt_lidera_ag,by = c('compet',vars.v))
+
+
+    # identificando onde tem vazios
+    dt_ag[,any_vazio :=
+            eval(
+              parse(
+                text =
+                  paste0(
+                    # "grepl(",
+                    "(",
+                    vars.v,
+                    " %in% c(NA,'NAO_SE_APLICA','N�O INFORMADO'))",
+                    collapse = "|"
+                  )
+              )
+            )
+    ]
+
+  }else{
+
+    # agregando siape
+    dt_siape_ag <-
+      melt(dt_siape,
+           id.vars = c('compet','n'),
+           measure.vars = vars.v,
+           variable.name = 'variavel',
+           value.name = 'categoria') %>%
+      .[,.(n_siape = sum(n,na.rm = T)),
+        by = c('compet','variavel','categoria')] %>%
+      # percentuais no SIAPE
+      .[,`:=`(p_siape = n_siape/sum(n_siape)),
+        .(compet,variavel)]
+
+    # agregando lidera
+    dt_lidera_ag <-
+      dt_lidera %>%
+      copy %>%
+      melt(id.vars = c('compet','n'),
+           measure.vars = vars.v,
+           variable.name = 'variavel',
+           value.name = 'categoria') %>%
+      .[,.(n_lidera = sum(n,na.rm = T)),
+        by = c('compet', 'variavel','categoria')] %>%
+      # percentuais no lidera
+      .[,`:=`(p_lidera = n_lidera/sum(n_lidera,na.rm = T)),
+        .(compet,variavel)]
+
+
+    # juntando
+    dt_ag <- left_join(dt_siape_ag,dt_lidera_ag,by = c('compet',"variavel","categoria"))
+
+
+    # identificando onde tem vazios
+    dt_ag[,any_vazio := is.na(categoria) | grepl("(^| )((NA)|(NAO_SE_APLICA)|(N.*O INFORMADO))($|\\,| )",
+                                                 categoria,
+                                                 ignore.case = T)]
+
+  }
+  return(dt_ag)
+}
+
+
+## função chi-quadrado para aderencia
+calcula_chisq_aderencia <- function(p.v,pi.v){
+  # stopifnot(sum(p.v) %in% c(1,100) & sum(pi.v)  %in% c(1,100))
+
+  #retirando vazios e zeros
+  p_vazios_n0  <- is.finite(p.v)
+  pi_vazios_n0 <- is.finite(pi.v) & pi.v > 0
+
+  p.v_n <- p.v[p_vazios_n0 & pi_vazios_n0]
+  pi.v_n <- pi.v[p_vazios_n0 & pi_vazios_n0]
+
+  if(length(p.v_n) >= 2 & length(pi.v_n) >= 2){
+    if(sum(p.v_n) > 1) p.v_n <- p.v_n/100
+    if(sum(pi.v_n) > 1) pi.v_n <- pi.v_n/100
+    chisq.n <- sum(((p.v_n - pi.v_n)^2)/pi.v_n)
+    return(chisq.n)
+  }else{
+    return(numeric(0))
+  }
+}
+
+## totais apenas do lidera
+so_lidera_equidade_tab <- filter(lidera_equidade_tab,(lidera))
+so_ativos_equidade_tab <- filter(lidera_equidade_tab,(filtro_tabelao))
+
+
+#### >  equidades, proporções e chi-quadrados marginais -----
+
+## percentuais marginais nas variáveis de interesse e outras
+ativos_equidade_marginais <- agrega_junta_lidera(so_lidera_equidade_tab,
+                                                 so_ativos_equidade_tab,
+                                                 vars.v = c("no_cor_origem_etnica_ag",
+                                                            "sexo",
+                                                            "pcd"),
+                                                cruzados = F)
+
+## razões de equidade cruzadas
+ativos_equidade_marginais[,`:=`(equidade_marginais = p_lidera/p_siape)]
+
+## total observado no SIAPE no mês
+ativos_equidade_marginais[,`:=`(geral_lidera = sum(n_lidera,na.rm = T)),
+                          .(compet,variavel)]
+
+## maior razão de probabilidade possível
+ativos_equidade_marginais[,`:=`(razao_prop     = ifelse(n_siape > geral_lidera,
+                                                        (1-p_siape)/p_siape,
+                                                        NA)
+                                )]
+
+
+
+## medidas qui-quadrado cruzadas, mês a mês
+ativos_equidade_marginais[!(any_vazio),# & compet > 201912,
+                          .(n_categ = .N,
+                            qui_quadrado = calcula_chisq_aderencia(p_lidera,p_siape)
+                            ),
+                            .(variavel,compet)] -> equidade_chisq_marginais
+
+
+## contingência
+equidade_chisq_marginais[,`:=`(coef_contin = sqrt(qui_quadrado/n_categ))]
+
+
+
+
+### > salvando bases -------
+saveRDS(lidera_equidade_tab,'data-raw/data_pfgp/lidera_equidade_tab.rds')
+saveRDS(lista_orgaos_tab,'data-raw/data_pfgp/lista_orgaos_tab.rds')
+
+# salvando coeficientes
+save(ativos_equidade_marginais,
+     equidade_chisq_marginais,
+     file = 'data-raw/data_pfgp/lidera_equidade_marginais.rda')
+
