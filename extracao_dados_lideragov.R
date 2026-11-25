@@ -55,30 +55,67 @@ sc <- spark_connect(
   envname    = Sys.getenv("venv_path")
 )
 
-# ==============================================================================.
-# C. Representatividade no LideraGov ----
-# ==============================================================================.
-
 #### > extração dados LideraGov -----
 
 participantes <- spark_read_parquet(
   sc,
   name = "tmp_parquet_abfss",
-  # path = "abfss://ouro@stomgiprd.dfs.core.windows.net/BD_LIDERAGOV/fato_servidor_lidera_gov/"
   path = "abfss://ouro@stomgiprd.dfs.core.windows.net/BD_LIDERAGOV/infos_lidera_gov/")
 
+
+
+
+# Removendo duplicatas e definindo datas do Lideragov
+lideragov_nodup <-
+  participantes %>%
+  select(nu_cpf,
+         no_servidor,
+         edicao,
+         mes) %>%
+  mutate(dt_inicio = to_date(mes,'dd/MM/yyyy')) %>%
+  distinct()
+
 ## meses do lideraGov (para extrair do Tabelão)
-datas_lidera <- participantes %>%
-  select(mes) %>%
+datas_lidera <- lideragov_nodup %>%
+  select(mes,dt_inicio) %>%
   distinct() %>%
-  collect() %>%
-  unlist() %>%
-  as.Date("%d/%m/%Y")
+  collect()  %>%
+  mutate(mes_inicio_lidera = format(dt_inicio,"%Y%m") %>% as.integer(),
+         compet = format(dt_inicio + months(6),"%Y%m") %>% as.integer
+         )
 
-## considerando data de 'egressão' 6 meses após
-meses_lideragov <- format(datas_lidera + months(6),"%Y%m") %>% as.character()
 
-#### > extração dos tabelões no SIAPE -----
+meses_lideragov <- datas_lidera$compet %>% as.character()
+
+
+#### > cruzamento dados LideraGov x fato_servidor -----
+
+dim_cor_origem <-  spark_read_parquet(
+  sc,
+  name = "dim_cor",
+  path = "abfss://ouro@stomgiprd.dfs.core.windows.net/BD_LIDERAGOV/dimCorOrigemEtnica/") %>%
+  select(co_cor_origem_etnica,
+         no_cor) %>%
+  rename(no_cor_origem_etnica = no_cor)
+
+fato_servidor <- spark_read_parquet(
+  sc,
+  name = "ft_servidor",
+  path = "abfss://ouro@stomgiprd.dfs.core.windows.net/BD_LIDERAGOV/fato_servidor_lidera_gov/") %>%
+  select(nu_cpf,
+         co_sexo,
+         co_cor_origem_etnica,
+         co_grupo_deficiencia_fisica) %>%
+  distinct() %>%
+  mutate( pcd = ifelse(is.na(co_grupo_deficiencia_fisica),
+                       "Pessoa SEM deficiência",
+                       "Pessoa COM deficiência")) %>%
+  left_join(dim_cor_origem,by = "co_cor_origem_etnica")
+
+
+lideragov_nodup <- full_join(fato_servidor,lideragov_nodup,by = c("nu_cpf"))
+
+#### > dados para extração dos tabelões no SIAPE -----
 
 ## agregados mínimos para os indicadores
 agreg_min <- c(# "CO_ORGAO",
@@ -90,8 +127,6 @@ agreg_min <- c(# "CO_ORGAO",
   'CO_SEXO'
   ) %>%
   tolower()
-
-
 
 
 ## caminho para os tabelões no databricks
@@ -111,7 +146,55 @@ ultimo_mes <- grep(paste0("^",ano_cor),meses_tabeloes,value = T) %>% max()
 meses_analise <- intersect(meses_tabeloes,meses_lideragov) %>% as.integer()
 
 
-## Rodando consulta para cada mês
+
+
+# ==============================================================================.
+# C. Ajustes e agregações ----
+# ==============================================================================.
+
+
+#### > LideraGov: agregados por variáveis e edição -----
+so_lidera_equidade_tab <- lideragov_nodup %>%
+  group_by(dt_inicio,
+           edicao,
+           co_sexo,
+           no_cor_origem_etnica,
+           pcd) %>%
+  summarise(n_edicao = n(),
+            n_cpf = n_distinct(nu_cpf))  %>%
+  collect() %>%
+  left_join(datas_lidera, by = "dt_inicio") %>%
+  setorder(dt_inicio,
+           co_sexo,
+           no_cor_origem_etnica,
+           pcd) %>%
+  setDT
+
+# agregados acumulados
+so_lidera_equidade_tab <-
+  sapply(unique(so_lidera_equidade_tab$compet),
+         function(ml){
+           so_lidera_equidade_tab[compet <= ml,
+                                  .(compet = ml,
+                                    n = sum(n_cpf)),
+                                  .(co_sexo,no_cor_origem_etnica,pcd)
+           ]
+         },
+         simplify  = F) %>% rbindlist(fill = T) %>%
+  left_join(so_lidera_equidade_tab) %>%
+  # compatibilizações de colunas
+  .[,`:=`(
+    # sexo como 'Homens' ou 'Mulheres
+    sexo = ifelse(co_sexo == "F","Mulheres","Homens"),
+
+    ## cor/origem étnica agregando pretos e pardos em negros
+    no_cor_origem_etnica_ag = ifelse(no_cor_origem_etnica %in% c("PRETA","PARDA"),
+                                     "NEGRA",
+                                     no_cor_origem_etnica)
+  )]
+
+
+#### > SIAPE: Rodando consulta para cada mês ----
 lista_orgaos <- list()
 
 ti <- Sys.time()
@@ -149,50 +232,26 @@ ativos_equidade_list <-
              unique()
 
            cat("Filtro PEP e removendo duplicatas\n\n")
-           ativos_equidade <-
+           ativos_lidera <-
              df_tabelao %>%
-             mutate(filtro_tabelao = var_0001_situacao %in% 'ATIVO' & var_0048_qtd_serv_p %in% c('1',1),
-                    pcd = ifelse(co_grupo_deficiencia_fisica %in% 0,
+             filter(var_0001_situacao %in% 'ATIVO' & var_0048_qtd_serv_p %in% c('1',1)) %>%
+             mutate(pcd = ifelse(co_grupo_deficiencia_fisica %in% 0,
                                  "Pessoa SEM deficiência",
                                  "Pessoa COM deficiência")) %>%
              select(
                compet,
                nu_cpf,
                no_servidor,
-               filtro_tabelao,
                one_of(c(agreg_min))
              ) %>%
              distinct()
-
-           cat("Removendo duplicatas do Lideragov")
-           lideragov_nodup <-
-             participantes %>%
-             select(nu_cpf,
-                    no_servidor,
-                    edicao,
-                    mes) %>%
-             mutate(compet =
-                      paste0(substr(mes,7,10),
-                             substr(mes,4,5)) %>%
-                      as.integer()) %>%
-             distinct()%>%
-             filter(compet <= m)
-
-           cat("Join com relação do LideraGov\n\n")
-           ativos_lidera <- left_join(ativos_equidade,
-                                      lideragov_nodup,
-                                      by = 'nu_cpf')  %>%
-             mutate(lidera = !is.na(compet_y)) %>%
-             filter(filtro_tabelao | lidera)
 
            cat("Agregando\n\n")
            ativos_lidera  %>%
              group_by(
                across(
                  all_of(
-                   c('compet_x',
-                     'filtro_tabelao',
-                     'lidera',
+                   c('compet',
                      agreg_min)
                    )
                  )
@@ -229,13 +288,11 @@ lidera_equidade_tab[,`:=`(
 
 
 # renomeando competencia
-setnames(lidera_equidade_tab,"compet_x","compet")
+# setnames(lidera_equidade_tab,"compet_x","compet")
 
 
 # termos que significam NA como NA
-categorias_interesse <- setdiff(names(lidera_equidade_tab),
-                                c('compet','lidera','n')
-                                )
+categorias_interesse <- setdiff(names(lidera_equidade_tab),c('compet','lidera','n'))
 
 lidera_equidade_tab[,c(categorias_interesse) :=
                       lapply(.SD,function(x){
@@ -245,6 +302,17 @@ lidera_equidade_tab[,c(categorias_interesse) :=
                       }),
                     .SDcols = categorias_interesse
                     ]
+
+
+
+categorias_interesse2 <- c('pcd','no_cor_origem_etnica','no_cor_origem_etnica_ag','co_sexo','sexo')
+so_lidera_equidade_tab[,c(categorias_interesse2) :=
+                         lapply(.SD,function(x){
+                           ifelse(x %in% c(NA,'NAO_SE_APLICA','N�O INFORMADO'),
+                                  NA,
+                                  x)
+                           }),
+                       .SDcols = categorias_interesse2]
 
 
 
@@ -261,7 +329,7 @@ agrega_junta_lidera <- function(dt_siape,dt_lidera,vars.v,cruzados = T){
 
     # agregando lidera
     dt_lidera_ag <- dt_lidera[,.(n_lidera = sum(n,na.rm = T)),
-                            by = c(compet,vars.v)] %>%
+                              by = c(compet,vars.v)] %>%
       # percentuais no lidera
       .[,`:=`(p_lidera = n_lidera/sum(n_lidera,na.rm = T))]
 
@@ -329,6 +397,12 @@ agrega_junta_lidera <- function(dt_siape,dt_lidera,vars.v,cruzados = T){
 }
 
 
+# ==============================================================================.
+# D. Representatividade no LideraGov ----
+# ==============================================================================.
+
+
+
 ## função chi-quadrado para aderencia
 calcula_chisq_aderencia <- function(p.v,pi.v){
   # stopifnot(sum(p.v) %in% c(1,100) & sum(pi.v)  %in% c(1,100))
@@ -351,19 +425,22 @@ calcula_chisq_aderencia <- function(p.v,pi.v){
 }
 
 ## totais apenas do lidera
-so_lidera_equidade_tab <- filter(lidera_equidade_tab,(lidera))
-so_ativos_equidade_tab <- filter(lidera_equidade_tab,(filtro_tabelao))
-
 
 #### >  equidades, proporções e chi-quadrados marginais -----
 
 ## percentuais marginais nas variáveis de interesse e outras
-ativos_equidade_marginais <- agrega_junta_lidera(so_lidera_equidade_tab,
-                                                 so_ativos_equidade_tab,
+ativos_equidade_marginais <- agrega_junta_lidera(lidera_equidade_tab,
+                                                 so_lidera_equidade_tab,
                                                  vars.v = c("no_cor_origem_etnica_ag",
                                                             "sexo",
                                                             "pcd"),
                                                 cruzados = F)
+
+## se não é vazio e é NA em n_lidera, revisar
+ativos_equidade_marginais[!(any_vazio),
+                          `:=`(n_lidera = ifelse(is.na(n_lidera),0,n_lidera),
+                               p_lidera = ifelse(is.na(p_lidera),0,p_lidera)
+                               )]
 
 ## razões de equidade cruzadas
 ativos_equidade_marginais[,`:=`(equidade_marginais = p_lidera/p_siape)]
