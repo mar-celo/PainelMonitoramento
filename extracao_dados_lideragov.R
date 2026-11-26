@@ -98,6 +98,11 @@ dim_cor_origem <-  spark_read_parquet(
          no_cor) %>%
   rename(no_cor_origem_etnica = no_cor)
 
+dim_deficiencia_fisica <-  spark_read_parquet(
+  sc,
+  name = "dim_cor",
+  path = "abfss://ouro@stomgiprd.dfs.core.windows.net/BD_LIDERAGOV/dimDeficienciaFisica/") %>%
+
 fato_servidor <- spark_read_parquet(
   sc,
   name = "ft_servidor",
