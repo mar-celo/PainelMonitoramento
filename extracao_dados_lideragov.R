@@ -55,7 +55,7 @@ sc <- spark_connect(
   envname    = Sys.getenv("venv_path")
 )
 
-#### > extração dados LideraGov -----
+#### > conexão com dados LideraGov -----
 
 participantes <- spark_read_parquet(
   sc,
@@ -72,20 +72,22 @@ lideragov_nodup <-
          no_servidor,
          edicao,
          mes) %>%
-  mutate(dt_inicio = to_date(mes,'dd/MM/yyyy')) %>%
+  mutate(dt_inicio = to_date(mes,'dd/MM/yyyy'),
+         mes_inicio_lidera = as.integer(date_format(dt_inicio,'yyyyMM'))) %>%
   distinct()
 
-## meses do lideraGov (para extrair do Tabelão)
+## meses e anos do lideraGov (para extrair do Tabelão)
 datas_lidera <- lideragov_nodup %>%
-  select(mes,dt_inicio) %>%
+  select(mes,dt_inicio,mes_inicio_lidera) %>%
   distinct() %>%
   collect()  %>%
-  mutate(mes_inicio_lidera = format(dt_inicio,"%Y%m") %>% as.integer(),
-         compet = format(dt_inicio + months(6),"%Y%m") %>% as.integer
+  mutate(mes_fim_lidera = format(dt_inicio + months(9),"%Y%m") %>% as.integer
          )
 
 
-meses_lideragov <- datas_lidera$compet %>% as.character()
+meses_lideragov_ini <- datas_lidera$mes_inicio_lidera %>% sort %>% as.character()
+meses_lideragov_fim <- datas_lidera$mes_fim_lidera %>%  sort %>% as.character()
+ano_lideragov_fim <- (meses_lideragov_fim %>% as.numeric) %/% 100 %>% unique()
 
 
 #### > cruzamento dados LideraGov x fato_servidor -----
@@ -100,8 +102,8 @@ dim_cor_origem <-  spark_read_parquet(
 
 dim_deficiencia_fisica <-  spark_read_parquet(
   sc,
-  name = "dim_cor",
-  path = "abfss://ouro@stomgiprd.dfs.core.windows.net/BD_LIDERAGOV/dimDeficienciaFisica/") %>%
+  name = "dim_pcd",
+  path = "abfss://ouro@stomgiprd.dfs.core.windows.net/BD_LIDERAGOV/dimDeficienciaFisica/")
 
 fato_servidor <- spark_read_parquet(
   sc,
@@ -122,33 +124,68 @@ lideragov_nodup <- full_join(fato_servidor,lideragov_nodup,by = c("nu_cpf"))
 
 #### > dados para extração dos tabelões no SIAPE -----
 
-## agregados mínimos para os indicadores
-agreg_min <- c(# "CO_ORGAO",
-  # "SG_ORGAO",
-  # "NO_ORGAO",
-  # "NO_NATUREZA_JURIDICA",
-  'pcd',
-  'NO_COR_ORIGEM_ETNICA',
-  'CO_SEXO'
-  ) %>%
-  tolower()
 
+## Conexão para tabelão do Denis
+tabelao_denis <- sdf_sql(sc,"SELECT * FROM `mgi-prata`.cginf_prata.vw001_tabelao_serv") %>%
+  mutate(mes = as.integer(compet))
 
-## caminho para os tabelões no databricks
-path_tabeloes <- "/Volumes/mgi-bronze/raw_data_volumes/mgi/DIGID/CGINF/01.Bases_SAS/COEST/tabelao_csv/"
+## meses disponíveis no tabelão
+meses_tabelao <- tabelao_denis %>%
+  mutate(ano = as.numeric(substr(compet,1,4)),
+         mes = as.numeric(substr(compet,5,6))) %>%
+  select(ano,mes) %>%
+  distinct() %>%
+  collect() %>%
+  setDT() %>%
+  setorder(ano,mes) %>%
+  .[,`:=`(compet = as.character(100*ano + mes),
+          mes = 100*ano + mes)]
 
-## listando tabelões disponíveis no datalake
-DBI::dbGetQuery(
-  sc,
-  paste0("LIST '",path_tabeloes,"'")
-) -> lista_de_tabeloes
-
-meses_tabeloes <- str_extract_all(lista_de_tabeloes$name,"20[0-9]{0,4}") %>% unlist %>% unique
-
-## captando meses correspondentes ao último mês de cada ano e último do ano corrente
+# ano corrente
 ano_cor <- year(Sys.Date())
-ultimo_mes <- grep(paste0("^",ano_cor),meses_tabeloes,value = T) %>% max()
-meses_analise <- intersect(meses_tabeloes,meses_lideragov) %>% as.integer()
+
+## meses de filtro do tabelão para indicadores de representatividade
+meses_represent <- meses_tabelao[ano %in% ano_lideragov_fim,
+                                 .(compet = tail(compet,1)),
+                                 .(ano)]
+
+## tabelão filtrado no ano de fim do lideragov
+tabelao_fim_lidera <- filter(tabelao_denis,compet %in% meses_represent$compet)
+
+## tabelão cruzado com lideragov
+tabelao_lidera <-
+  # cruzando lideraGov com tabelão
+  left_join(
+    # tirando o mês do lideragov
+    select(lideragov_nodup,-mes),
+    # pegando colunas específicas do tabelão, incluindo o mês
+    select(tabelao_denis,
+           nu_cpf,
+           mes,
+           co_orgao,
+           mat_serv,
+           co_crh_matricula,
+           var_0001_situacao,
+           var_0048_qtd_serv_p) %>%
+      distinct(),
+    by = c('nu_cpf')
+  ) %>%
+  # detectando o último mês disponível no tabelão antes do início do lidera
+  mutate(antes_lidera = mes <= mes_inicio_lidera) %>%
+  group_by(nu_cpf,antes_lidera) %>%
+  mutate(maior_mes_antes = max(mes)) %>%
+  ungroup() %>%
+  # para cada CPF, mantendo apenas a última obs até a data de início do Lidera e as posteriores
+  filter(!(antes_lidera & mes != maior_mes_antes))
+
+
+
+
+
+#### > conexão com dados da ficha financeira -----
+ficha_financeira <- sdf_sql(sc,"SELECT * FROM `mgi-ouro`.`bd_siape_financeiro`.`ficha-fina`")
+
+# filtrando ficha
 
 
 
@@ -200,6 +237,20 @@ so_lidera_equidade_tab <-
 
 
 #### > SIAPE: Rodando consulta para cada mês ----
+
+## agregados mínimos para os indicadores
+agreg_min <- c(# "CO_ORGAO",
+  # "SG_ORGAO",
+  # "NO_ORGAO",
+  # "NO_NATUREZA_JURIDICA",
+  'pcd',
+  'NO_COR_ORIGEM_ETNICA',
+  'CO_SEXO'
+) %>%
+  tolower()
+
+
+
 lista_orgaos <- list()
 
 ti <- Sys.time()
