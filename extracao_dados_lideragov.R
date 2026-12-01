@@ -207,11 +207,10 @@ tabelao_lidera_ficha <-
 ## trazendo para a memória RAM
 tabelao_lidera_ficha.dt <- collect(tabelao_lidera_ficha) %>% setDT()
 
-
-# tabelao_lidera <-
-#   tabelao_lidera %>%
-#   group_by(nu_cpf,antes_lidera) %>%
-#   mutate(maior_mes_antes = max(compet.i)) #%>%
+## apenas a última competência disponível antes do início do Lidera, e todas as posteriores
+tabelao_lidera_ficha.dt[,compet.i := as.integer(compet)]
+tabelao_lidera_ficha.dt[,maior_mes_antes := max(compet.i),
+                        .(nu_cpf,antes_lidera)] #%>%
 #   # ungroup() #%>%
 #   # para cada CPF, mantendo apenas a última obs até a data de início do Lidera, e as posteriores
 #   # filter(!(antes_lidera & compet.i != maior_mes_antes))%>%
