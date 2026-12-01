@@ -146,8 +146,8 @@ tabelao_denis <- sdf_sql(sc,"SELECT * FROM `mgi-prata`.cginf_prata.vw001_tabelao
          var_0001_situacao,
          var_0048_qtd_serv_p,
          co_grupo_deficiencia_fisica,
-         NO_COR_ORIGEM_ETNICA,
-         CO_SEXO
+         no_cor_origem_etnica,
+         co_sexo
          ) %>%
   distinct() %>%
   mutate(pcd = ifelse(co_grupo_deficiencia_fisica %in% 0,
@@ -189,6 +189,8 @@ tabelao_lidera <-
 
 
 #### > conexão com dados da ficha financeira (só rendimentos, sem descontos) -----
+
+## ficha financeira
 ficha_financeira <- sdf_sql(sc,"SELECT * FROM `mgi-ouro`.`bd_siape_financeiro`.`ficha-fina`") %>%
   select(nu_matricula_ficha_fina_hist,
          in_rendimento_desconto,
@@ -196,12 +198,21 @@ ficha_financeira <- sdf_sql(sc,"SELECT * FROM `mgi-ouro`.`bd_siape_financeiro`.`
          va_rubrica
          )
 
+
+## descrições das rubricas
+dim_rubrica <- sdf_sql(sc,"SELECT * FROM `mgi-ouro`.`bd_siape_financeiro`.`rubrica`") %>%
+  select(co_rubrica,
+         no_rubrica,
+  ) %>%
+  collect() %>%
+  setDT()
+
+
 # cruzando ficha financeira com tabelão do lideragov
 tabelao_lidera_ficha <-
   left_join(tabelao_lidera,
             ficha_financeira,
-            by = 'nu_matricula_ficha_fina_hist') %>%
-  filter(in_rendimento_desconto == 1)
+            by = 'nu_matricula_ficha_fina_hist')
 
 
 ## trazendo para a memória RAM
@@ -209,18 +220,55 @@ tabelao_lidera_ficha.dt <- collect(tabelao_lidera_ficha) %>% setDT()
 
 ## apenas a última competência disponível antes do início do Lidera, e todas as posteriores
 tabelao_lidera_ficha.dt[,compet.i := as.integer(compet)]
+tabelao_lidera_ficha.dt[,antes_lidera := compet.i <= mes_inicio_lidera]
 tabelao_lidera_ficha.dt[,maior_mes_antes := max(compet.i),
-                        .(nu_cpf,antes_lidera)] #%>%
+                        .(nu_cpf,antes_lidera)]
+
+
+## filtrando nas competências de interesse
+teste <- filter(tabelao_lidera_ficha.dt,!(antes_lidera & compet.i != maior_mes_antes))
+
+
+
+tabelao_lidera_ficha.dt[,
+                        .(na_tabelao = any(is.na(mat_serv)),
+                          na_ficha = any(is.na(co_rubrica)) & !any(in_rendimento_desconto %in% 1)),
+                        .(nu_cpf,var_0001_situacao,var_0048_qtd_serv_p,antes_lidera)] %>%
+  .[,.(.N,
+       n_cpf = n_distinct(nu_cpf),
+       n_na_tabelao = sum(na_tabelao),
+       n_na_ficha = sum(na_ficha),
+       p_na_tabelao = mean(na_tabelao),
+       p_na_ficha = mean(na_ficha)),
+    .(antes_lidera,var_0001_situacao,var_0048_qtd_serv_p)] %>%
+  setorder(antes_lidera,var_0001_situacao,var_0048_qtd_serv_p) %>%
+  print()
+
+
 #   # ungroup() #%>%
 #   # para cada CPF, mantendo apenas a última obs até a data de início do Lidera, e as posteriores
 #   # filter(!(antes_lidera & compet.i != maior_mes_antes))%>%
 # mutate(compet.i = as.integer(compet))%>%
 # detectando o último mês disponível no tabelão antes do início do lidera
-# mutate(antes_lidera = compet.i <= mes_inicio_lidera,
+# mutate(antes_lidera = ,
        # nu_matricula_ficha_fina_hist = paste0(compet,co_orgao,mat_serv)) #%>%
 #
 
 
+#### > Download base de gratificações --------
+
+link_dadosgov_grat <- "https://repositorio.dados.gov.br/segrt/gratificacoes/Gratificacoes_202108.csv"
+tf <- tempfile()
+download.file(url = link_dadosgov_grat,destfile = tf)
+dadosvov_grat.dt <- fread(tf,encoding = 'Latin-1')
+
+dadosvov_grat.dt[,mean(NOME_RUBRICA %in% dim_rubrica$no_rubrica)]
+
+lista_rubricas_dadosgov <- dadosvov_grat.dt$NOME_RUBRICA %>% unique()
+lista_rubricas_siapefin <- dim_rubrica$no_rubrica %>% unique()
+
+setdiff(lista_rubricas_dadosgov,lista_rubricas_siapefin)
+setdiff(tabelao_lidera_ficha.dt$co_rubrica %>% unique(),dim_rubrica$co_rubrica)
 
 # ==============================================================================.
 # C. Ajustes e agregações ----
