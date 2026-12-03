@@ -120,7 +120,7 @@ fato_servidor <- spark_read_parquet(
   left_join(dim_cor_origem,by = "co_cor_origem_etnica")
 
 
-lideragov_nodup <- full_join(fato_servidor,lideragov_nodup,by = c("nu_cpf"))
+# lideragov_nodup <- full_join(fato_servidor,lideragov_nodup,by = c("nu_cpf"))
 
 #### > dados para extração dos tabelões no SIAPE -----
 
@@ -178,6 +178,8 @@ meses_represent <- meses_tabelao[ano %in% ano_lideragov_fim,
 ## tabelão filtrado no ano de fim do lideragov
 tabelao_fim_lidera <- filter(tabelao_denis,compet %in% meses_represent$compet)
 
+## colunas em comum com o lideragov
+
 ## tabelão cruzado com lideragov
 tabelao_lidera <-
   left_join(
@@ -204,6 +206,7 @@ dim_rubrica <- sdf_sql(sc,"SELECT * FROM `mgi-ouro`.`bd_siape_financeiro`.`rubri
   select(co_rubrica,
          no_rubrica,
   ) %>%
+  distinct() %>%
   collect() %>%
   setDT()
 
@@ -226,49 +229,72 @@ tabelao_lidera_ficha.dt[,maior_mes_antes := max(compet.i),
 
 
 ## filtrando nas competências de interesse
-teste <- filter(tabelao_lidera_ficha.dt,!(antes_lidera & compet.i != maior_mes_antes))
+tabelao_lidera_ficha.dt <- filter(tabelao_lidera_ficha.dt,!(antes_lidera & compet.i != maior_mes_antes))
 
 
 
-tabelao_lidera_ficha.dt[,
-                        .(na_tabelao = any(is.na(mat_serv)),
-                          na_ficha = any(is.na(co_rubrica)) & !any(in_rendimento_desconto %in% 1)),
-                        .(nu_cpf,var_0001_situacao,var_0048_qtd_serv_p,antes_lidera)] %>%
-  .[,.(.N,
-       n_cpf = n_distinct(nu_cpf),
-       n_na_tabelao = sum(na_tabelao),
-       n_na_ficha = sum(na_ficha),
-       p_na_tabelao = mean(na_tabelao),
-       p_na_ficha = mean(na_ficha)),
-    .(antes_lidera,var_0001_situacao,var_0048_qtd_serv_p)] %>%
-  setorder(antes_lidera,var_0001_situacao,var_0048_qtd_serv_p) %>%
-  print()
+# tabelao_lidera_ficha.dt[,
+#                         .(na_tabelao = any(is.na(mat_serv)),
+#                           na_ficha = any(is.na(co_rubrica)) & !any(in_rendimento_desconto %in% 1)),
+#                         .(nu_cpf,var_0001_situacao,var_0048_qtd_serv_p,antes_lidera)] %>%
+#   .[,.(.N,
+#        n_cpf = n_distinct(nu_cpf),
+#        n_na_tabelao = sum(na_tabelao),
+#        n_na_ficha = sum(na_ficha),
+#        p_na_tabelao = mean(na_tabelao),
+#        p_na_ficha = mean(na_ficha)),
+#     .(antes_lidera,var_0001_situacao,var_0048_qtd_serv_p)] %>%
+#   setorder(antes_lidera,var_0001_situacao,var_0048_qtd_serv_p) %>%
+#   print()
 
-
-#   # ungroup() #%>%
-#   # para cada CPF, mantendo apenas a última obs até a data de início do Lidera, e as posteriores
-#   # filter(!(antes_lidera & compet.i != maior_mes_antes))%>%
-# mutate(compet.i = as.integer(compet))%>%
-# detectando o último mês disponível no tabelão antes do início do lidera
-# mutate(antes_lidera = ,
-       # nu_matricula_ficha_fina_hist = paste0(compet,co_orgao,mat_serv)) #%>%
-#
 
 
 #### > Download base de gratificações --------
 
-link_dadosgov_grat <- "https://repositorio.dados.gov.br/segrt/gratificacoes/Gratificacoes_202108.csv"
-tf <- tempfile()
-download.file(url = link_dadosgov_grat,destfile = tf)
-dadosvov_grat.dt <- fread(tf,encoding = 'Latin-1')
+## preparando links
+link_dadosgov_grat <- "https://repositorio.dados.gov.br/segrt/gratificacoes/"
+datas_disponiveis <- seq(as.Date('20210801',"%Y%m%d"),Sys.Date() - months(1)) %>%
+  format("%Y%m") %>%
+  unique()
+subpasta <- ifelse(substr(datas_disponiveis,1,4) == '2026','2026/',"")
 
-dadosvov_grat.dt[,mean(NOME_RUBRICA %in% dim_rubrica$no_rubrica)]
+## lista de todos os links
+links_disponiveis <-
+  paste0(link_dadosgov_grat,
+         subpasta,
+         'Gratificacoes_',
+         datas_disponiveis,
+         ".csv")
 
-lista_rubricas_dadosgov <- dadosvov_grat.dt$NOME_RUBRICA %>% unique()
-lista_rubricas_siapefin <- dim_rubrica$no_rubrica %>% unique()
+## baixando tudo e pegando relação única de gratificações
+sapply(links_disponiveis,
+       function(lnk){
+         tf <- tempfile()
+         teste_dw <- try(download.file(url = lnk,destfile = tf),silent = T)
+         if(inherits(teste_dw,"try-error")) return(NULL)
 
-setdiff(lista_rubricas_dadosgov,lista_rubricas_siapefin)
-setdiff(tabelao_lidera_ficha.dt$co_rubrica %>% unique(),dim_rubrica$co_rubrica)
+         Sys.sleep(0.5)
+
+         dadosvov_grat.dt <- fread(tf,encoding = 'Latin-1')
+         dadosvov_grat.dt[,.(compet  = gsub("(.*Gratificacoes_)|(\\.csv)","",lnk),
+                             NOME_RUBRICA)] %>%
+           unique %>%
+           return()
+         },
+       simplify = F) %>%
+  rbindlist(fill = T) -> lista_rubricas
+
+## breve checagem de descrições que não estão na base de rubricas
+lista_rubricas[,setdiff(NOME_RUBRICA , dim_rubrica$no_rubrica) %>% unique] -> lista_fora
+if(length(lista_fora) > 0) warning("Há descrições de gratificações que não constam na base de rubricas")
+
+## definindo na dim_rubrica quem está na lista de gratificações e cruzando base
+dim_rubrica[,gratificacao := no_rubrica %in% unique(lista_rubricas$NOME_RUBRICA)]
+
+tabelao_lidera_ficha.dt <- left_join(tabelao_lidera_ficha.dt,dim_rubrica)
+
+# salvando previamente (NÃO COMITAR)
+save(tabelao_lidera_ficha.dt,file = '~/tabelao_lidera_ficha.rda')
 
 # ==============================================================================.
 # C. Ajustes e agregações ----
