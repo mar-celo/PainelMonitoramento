@@ -147,7 +147,9 @@ tabelao_denis <- sdf_sql(sc,"SELECT * FROM `mgi-prata`.cginf_prata.vw001_tabelao
          var_0048_qtd_serv_p,
          co_grupo_deficiencia_fisica,
          no_cor_origem_etnica,
-         co_sexo
+         co_sexo,
+         sg_funcao,
+         sg_niv_fun
          ) %>%
   distinct() %>%
   mutate(pcd = ifelse(co_grupo_deficiencia_fisica %in% 0,
@@ -175,9 +177,6 @@ meses_represent <- meses_tabelao[ano %in% ano_lideragov_fim,
                                    compet.i = tail(compet.i,1)),
                                  .(ano)]
 
-## tabelão filtrado no ano de fim do lideragov
-tabelao_fim_lidera <- filter(tabelao_denis,compet %in% meses_represent$compet)
-
 ## colunas em comum com o lideragov
 
 ## tabelão cruzado com lideragov
@@ -187,7 +186,10 @@ tabelao_lidera <-
     tabelao_denis,
     by = c('nu_cpf')
   ) %>%
-  mutate(nu_matricula_ficha_fina_hist = paste0(compet,co_orgao,mat_serv))
+  mutate(nu_matricula_ficha_fina_hist =
+           paste0(compet,
+                  as.character(co_orgao*10000000 + mat_serv)
+                  ))
 
 
 #### > conexão com dados da ficha financeira (só rendimentos, sem descontos) -----
@@ -217,9 +219,14 @@ tabelao_lidera_ficha <-
             ficha_financeira,
             by = 'nu_matricula_ficha_fina_hist')
 
-
 ## trazendo para a memória RAM
 tabelao_lidera_ficha.dt <- collect(tabelao_lidera_ficha) %>% setDT()
+
+
+## exemplo de caso com 'buraco'
+tabelao_lidera_ficha.dt[nu_cpf == '8551111',] %>% View
+
+
 
 ## apenas a última competência disponível antes do início do Lidera, e todas as posteriores
 tabelao_lidera_ficha.dt[,compet.i := as.integer(compet)]
@@ -233,19 +240,19 @@ tabelao_lidera_ficha.dt <- filter(tabelao_lidera_ficha.dt,!(antes_lidera & compe
 
 
 
-# tabelao_lidera_ficha.dt[,
-#                         .(na_tabelao = any(is.na(mat_serv)),
-#                           na_ficha = any(is.na(co_rubrica)) & !any(in_rendimento_desconto %in% 1)),
-#                         .(nu_cpf,var_0001_situacao,var_0048_qtd_serv_p,antes_lidera)] %>%
-#   .[,.(.N,
-#        n_cpf = n_distinct(nu_cpf),
-#        n_na_tabelao = sum(na_tabelao),
-#        n_na_ficha = sum(na_ficha),
-#        p_na_tabelao = mean(na_tabelao),
-#        p_na_ficha = mean(na_ficha)),
-#     .(antes_lidera,var_0001_situacao,var_0048_qtd_serv_p)] %>%
-#   setorder(antes_lidera,var_0001_situacao,var_0048_qtd_serv_p) %>%
-#   print()
+tabelao_lidera_ficha.dt[,
+                        .(na_tabelao = any(is.na(mat_serv)),
+                          na_ficha = any(is.na(co_rubrica)) & !any(in_rendimento_desconto %in% 1)),
+                        .(nu_cpf,var_0001_situacao,var_0048_qtd_serv_p,antes_lidera)] %>%
+  .[,.(.N,
+       n_cpf = n_distinct(nu_cpf),
+       n_na_tabelao = sum(na_tabelao),
+       n_na_ficha = sum(na_ficha),
+       p_na_tabelao = mean(na_tabelao),
+       p_na_ficha = mean(na_ficha)),
+    .(antes_lidera,var_0001_situacao,var_0048_qtd_serv_p)] %>%
+  setorder(antes_lidera,var_0001_situacao,var_0048_qtd_serv_p) %>%
+  print()
 
 
 
