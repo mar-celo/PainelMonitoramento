@@ -188,8 +188,9 @@ tabelao_lidera <-
   ) %>%
   mutate(nu_matricula_ficha_fina_hist =
            paste0(compet,
-                  as.character(co_orgao*10000000 + mat_serv)
-                  ))
+                  co_orgao,
+                  ifelse(nchar(mat_serv) == 6 ,"0",""),
+                  mat_serv))
 
 
 #### > conexão com dados da ficha financeira (só rendimentos, sem descontos) -----
