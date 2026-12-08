@@ -446,20 +446,27 @@ sapply(variaveis_interesse,
 mes_atual <- max(por_cpf_gratifica$compet)
 por_cpf_gratifica %>%
   copy() %>%
-  mutate(condicao = ifelse(!ativo,
+  filter(compet == mes_fim_lidera | compet == mes_atual ) %>%
+  mutate(d_fim_compet =
+           difftime(
+             paste0(compet,'01') %>% as.Date("%Y%m%d"),
+             paste0(mes_fim_lidera,'01') %>% as.Date("%Y%m%d"),
+             units = 'days'
+           ) %>% as.numeric(),
+         condicao = ifelse(!ativo,
                            "Inativo",
                            ifelse(gratificacao_dw %in% 1,
                                   "Com gratificação",
                                   "Sem gratificação")
-                           )) %>%
-  filter(compet == mes_fim_lidera | compet == mes_atual ) %>%
+         )) %>%
   arrange(nu_cpf,compet) %>%
   group_by(nu_cpf) %>%
-  mutate(ordem_mes = paste0("t",1:n())) %>%
+  mutate(d_fim_compet = max(d_fim_compet),
+         ordem_mes = paste0("t",1:n())) %>%
   ungroup()  %>%
   setDT() %>%
   dcast(
-    formula = c('nu_cpf',variaveis_interesse) %>%
+    formula = c('nu_cpf','d_fim_compet',variaveis_interesse) %>%
       paste0(collapse = " + ") %>%
       paste0(" ~ ordem_mes") %>%
       as.formula(),
