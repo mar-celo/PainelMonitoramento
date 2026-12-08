@@ -111,11 +111,17 @@ por_cpf_mes <-
   ungroup() %>%
   arrange(nu_cpf,
           compet) %>%
+  # captando a última informação sociodemográfica de cada CPF
+  group_by(nu_cpf) %>%
+  mutate(co_sexo = tail(co_sexo,1),
+         no_cor_origem_etnica = tail(no_cor_origem_etnica,1),
+         pcd = tail(pcd,1)) %>%
+  # jogando para a memória e aplicando modificações
   collect() %>%
   setDT()  %>%
   # compatibilizações de colunas
   .[,`:=`(
-    # sexo como 'Homens' ou 'Mulheres
+     # sexo como 'Homens' ou 'Mulheres
     sexo = ifelse(co_sexo == "F","Mulheres","Homens"),
 
     ## cor/origem étnica agregando pretos e pardos em negros
@@ -169,13 +175,24 @@ por_cpf_ano <-
 
 ## juntando com extração do DW (provisório)
 por_cpf_gratifica <-
-  left_join(por_cpf_ano,
-            por_cpf_dw[,.(nu_cpf,ano,gratificacao_dw = 1)] %>% unique())
+  left_join(por_cpf_mes %>%
+              copy %>%
+              # compatibilizando meses com DW
+              mutate(
+                compet = ifelse(compet == 202111,
+                                202112,
+                                ifelse(compet == 202610,
+                                       202611,
+                                       compet)
+                                )
+                )%>%
+              filter(compet %in% unique(por_cpf_dw$compet)),
+            por_cpf_dw[,.(nu_cpf,compet,gratificacao_dw = 1)] %>% unique())
 
 
 ### > meses do lideragov -----
 ## meses e anos do lideraGov (para extrair do Tabelão)
-datas_lidera <- por_cpf %>%
+datas_lidera <- por_cpf_mes %>%
   select(mes_inicio_lidera,mes_fim_lidera) %>%
   unique()
 
@@ -394,12 +411,6 @@ equidade_chisq_marginais[,`:=`(coef_contin = sqrt(qui_quadrado/n_categ))]
 
 
 
-### > salvando bases -------
-save(ativos_equidade_marginais,
-     equidade_chisq_marginais,
-     file = 'data-raw/data_pfgp/lidera_equidade_marginais.rda')
-
-
 
 # ==============================================================================.
 # E. Gratificações ----
@@ -410,27 +421,62 @@ save(ativos_equidade_marginais,
 variaveis_interesse <- c("no_cor_origem_etnica_ag","sexo","pcd")
 sapply(variaveis_interesse,
        function(vr){
-         por_cpf_gratifica[(ativo & ano >= ano_fim_lidera),
+         por_cpf_gratifica[(ativo & compet >= mes_fim_lidera),
                            .(variavel = vr,
                              n = .N,
                              n_gratifica = sum(gratificacao_dw,na.rm = T)),
-                           by = c("ano",vr)] %>%
+                           by = c("compet",vr)] %>%
            setnames(vr,"categoria")
        },
        simplify = F) %>% rbindlist(fill = T) %>%
   list(
-    por_cpf_gratifica[(ativo & ano >= ano_fim_lidera),
+    por_cpf_gratifica[(ativo & compet >= mes_fim_lidera),
             .(variavel = "geral",
               categoria = "geral",
               n = .N,
               n_gratifica = sum(gratificacao_dw,na.rm = T)),
-            by = c("ano")],
+            by = c("compet")],
     .)%>% rbindlist(fill = T) %>%
-  setorder(variavel,categoria,ano) -> tab_p_gratifica
+  setorder(variavel,categoria,compet) %>%
+  setDT( ) %>%
+  .[,p_gratifica := round(100*n_gratifica/n,1)] -> tab_p_gratifica
+
+
+### Evoluções de gratificação
+mes_atual <- max(por_cpf_gratifica$compet)
+por_cpf_gratifica %>%
+  copy() %>%
+  mutate(condicao = ifelse(!ativo,
+                           "Inativo",
+                           ifelse(gratificacao_dw %in% 1,
+                                  "Com gratificação",
+                                  "Sem gratificação")
+                           )) %>%
+  filter(compet == mes_fim_lidera | compet == mes_atual ) %>%
+  arrange(nu_cpf,compet) %>%
+  group_by(nu_cpf) %>%
+  mutate(ordem_mes = paste0("t",1:n())) %>%
+  ungroup()  %>%
+  setDT() %>%
+  dcast(
+    formula = c('nu_cpf',variaveis_interesse) %>%
+      paste0(collapse = " + ") %>%
+      paste0(" ~ ordem_mes") %>%
+      as.formula(),
+    value.var = "condicao"
+    )-> evos_gratifica
+
+
+
+# ==============================================================================.
+# SALVANDO ----
+# ==============================================================================.
+
 
 save(ativos_equidade_marginais,
      equidade_chisq_marginais,
      tab_p_gratifica,
+     evos_gratifica,
      file = 'data-raw/data_pfgp/lidera_equidade_marginais.rda')
 
 
