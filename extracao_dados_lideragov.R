@@ -124,10 +124,35 @@ lideragov_nodup <- full_join(fato_servidor,lideragov_nodup,by = c("nu_cpf"))
 
 #### > dados para extração dos tabelões no SIAPE -----
 
+## agregados mínimos para os indicadores
+agreg_min <- c(# "CO_ORGAO",
+  # "SG_ORGAO",
+  # "NO_ORGAO",
+  # "NO_NATUREZA_JURIDICA",
+  'pcd',
+  'NO_COR_ORIGEM_ETNICA',
+  'CO_SEXO'
+) %>%
+  tolower()
 
 ## Conexão para tabelão do Denis
 tabelao_denis <- sdf_sql(sc,"SELECT * FROM `mgi-prata`.cginf_prata.vw001_tabelao_serv") %>%
-  mutate(mes = as.integer(compet))
+  # pegando colunas específicas do tabelão, incluindo o mês de competência
+  select(nu_cpf,
+         compet,
+         co_orgao,
+         mat_serv,
+         co_crh_matricula,
+         var_0001_situacao,
+         var_0048_qtd_serv_p,
+         co_grupo_deficiencia_fisica,
+         NO_COR_ORIGEM_ETNICA,
+         CO_SEXO
+         ) %>%
+  distinct() %>%
+  mutate(pcd = ifelse(co_grupo_deficiencia_fisica %in% 0,
+                      "Pessoa SEM deficiência",
+                      "Pessoa COM deficiência"))
 
 ## meses disponíveis no tabelão
 meses_tabelao <- tabelao_denis %>%
@@ -139,14 +164,15 @@ meses_tabelao <- tabelao_denis %>%
   setDT() %>%
   setorder(ano,mes) %>%
   .[,`:=`(compet = as.character(100*ano + mes),
-          mes = 100*ano + mes)]
+          compet.i = 100*ano + mes)]
 
 # ano corrente
 ano_cor <- year(Sys.Date())
 
 ## meses de filtro do tabelão para indicadores de representatividade
 meses_represent <- meses_tabelao[ano %in% ano_lideragov_fim,
-                                 .(compet = tail(compet,1)),
+                                 .(compet = tail(compet,1),
+                                   compet.i = tail(compet.i,1)),
                                  .(ano)]
 
 ## tabelão filtrado no ano de fim do lideragov
@@ -154,39 +180,46 @@ tabelao_fim_lidera <- filter(tabelao_denis,compet %in% meses_represent$compet)
 
 ## tabelão cruzado com lideragov
 tabelao_lidera <-
-  # cruzando lideraGov com tabelão
   left_join(
-    # tirando o mês do lideragov
-    select(lideragov_nodup,-mes),
-    # pegando colunas específicas do tabelão, incluindo o mês
-    select(tabelao_denis,
-           nu_cpf,
-           mes,
-           co_orgao,
-           mat_serv,
-           co_crh_matricula,
-           var_0001_situacao,
-           var_0048_qtd_serv_p) %>%
-      distinct(),
+    lideragov_nodup,
+    tabelao_denis,
     by = c('nu_cpf')
   ) %>%
-  # detectando o último mês disponível no tabelão antes do início do lidera
-  mutate(antes_lidera = mes <= mes_inicio_lidera) %>%
-  group_by(nu_cpf,antes_lidera) %>%
-  mutate(maior_mes_antes = max(mes)) %>%
-  ungroup() %>%
-  # para cada CPF, mantendo apenas a última obs até a data de início do Lidera e as posteriores
-  filter(!(antes_lidera & mes != maior_mes_antes))
+  mutate(nu_matricula_ficha_fina_hist = paste0(compet,co_orgao,mat_serv))
 
 
+#### > conexão com dados da ficha financeira (só rendimentos, sem descontos) -----
+ficha_financeira <- sdf_sql(sc,"SELECT * FROM `mgi-ouro`.`bd_siape_financeiro`.`ficha-fina`") %>%
+  select(nu_matricula_ficha_fina_hist,
+         in_rendimento_desconto,
+         co_rubrica,
+         va_rubrica
+         )
+
+# cruzando ficha financeira com tabelão do lideragov
+tabelao_lidera_ficha <-
+  left_join(tabelao_lidera,
+            ficha_financeira,
+            by = 'nu_matricula_ficha_fina_hist') %>%
+  filter(in_rendimento_desconto == 1)
 
 
+## trazendo para a memória RAM
+tabelao_lidera_ficha.dt <- collect(tabelao_lidera_ficha) %>% setDT()
 
-#### > conexão com dados da ficha financeira -----
-ficha_financeira <- sdf_sql(sc,"SELECT * FROM `mgi-ouro`.`bd_siape_financeiro`.`ficha-fina`")
 
-# filtrando ficha
-
+# tabelao_lidera <-
+#   tabelao_lidera %>%
+#   group_by(nu_cpf,antes_lidera) %>%
+#   mutate(maior_mes_antes = max(compet.i)) #%>%
+#   # ungroup() #%>%
+#   # para cada CPF, mantendo apenas a última obs até a data de início do Lidera, e as posteriores
+#   # filter(!(antes_lidera & compet.i != maior_mes_antes))%>%
+# mutate(compet.i = as.integer(compet))%>%
+# detectando o último mês disponível no tabelão antes do início do lidera
+# mutate(antes_lidera = compet.i <= mes_inicio_lidera,
+       # nu_matricula_ficha_fina_hist = paste0(compet,co_orgao,mat_serv)) #%>%
+#
 
 
 
@@ -238,16 +271,7 @@ so_lidera_equidade_tab <-
 
 #### > SIAPE: Rodando consulta para cada mês ----
 
-## agregados mínimos para os indicadores
-agreg_min <- c(# "CO_ORGAO",
-  # "SG_ORGAO",
-  # "NO_ORGAO",
-  # "NO_NATUREZA_JURIDICA",
-  'pcd',
-  'NO_COR_ORIGEM_ETNICA',
-  'CO_SEXO'
-) %>%
-  tolower()
+
 
 
 
