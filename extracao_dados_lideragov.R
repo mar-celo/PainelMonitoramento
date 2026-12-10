@@ -37,8 +37,6 @@ library(stringr)
 library(reticulate)
 library(janitor)
 library(readxl)
-library(geobr)
-library(basedosdados)
 
 # objetos e diretório  --------------------------------------------------------
 output_pfgp <- file.path('data-raw','data_pfgp')
