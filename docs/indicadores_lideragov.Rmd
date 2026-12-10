@@ -159,7 +159,13 @@ Interpretação: Quanto maior a similaridade entre as distribuições dos egress
 * $I_a > 0$ → Há categorias sub-representadas e outras sobrerrepresentadas. O grau de de distanciamento da situação de equidade é maior quanto mais o índice se aproxima de 100.
 
 
+# Indicadores de representatividade do LideraGov
+
+
 # Resultados
+
+
+## Representatividade
 
 Considerou-se três visualizações possíveis para avaliar a representatividade dos egressos do LideraGov. Primeiro, as características demográficas do SIAPE e do LideraGov são comparados em sua totalidade. A segunda visão analisa as razões de equidade em cada subgrupo de cada fator. Por último, os indicadores de equidade agregados são calculados para cada fator.
 
@@ -505,3 +511,8 @@ for(lst in vars_all){
 do.call(navset_tab, abas2)
 ```
 
+
+## Gratificações
+
+
+## Lideranças
