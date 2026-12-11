@@ -35,8 +35,6 @@ library(stringr)
 library(reticulate)
 library(janitor)
 library(readxl)
-library(geobr)
-library(basedosdados)
 
 # objetos e diretório  --------------------------------------------------------
 output_pfgp <- file.path('data-raw','data_pfgp')
@@ -409,6 +407,16 @@ ativos_equidade_marginais[!(any_vazio),# & compet > 201912,
 equidade_chisq_marginais[,`:=`(coef_contin = sqrt(qui_quadrado/n_categ))]
 
 
+# > SALVANDO ----
+
+
+save(ativos_equidade_marginais,
+     equidade_chisq_marginais,
+     tab_p_gratifica,
+     evos_gratifica,
+     evos_gratifica_mes,
+     file = 'data-raw/data_pfgp/lidera_equidade_marginais.rda')
+
 
 
 
@@ -417,14 +425,14 @@ equidade_chisq_marginais[,`:=`(coef_contin = sqrt(qui_quadrado/n_categ))]
 # ==============================================================================.
 
 
-### Percentuais com gratificação
+### > Percentuais com gratificação ---
 variaveis_interesse <- c("no_cor_origem_etnica_ag","sexo","pcd")
 sapply(variaveis_interesse,
        function(vr){
          por_cpf_gratifica[(ativo & compet >= mes_fim_lidera),
                            .(variavel = vr,
                              n = .N,
-                             n_gratifica = sum(gratificacao_dw,na.rm = T)),
+                             n_gratifica =  sum(gratificacao_dw,na.rm = T)),
                            by = c("compet",vr)] %>%
            setnames(vr,"categoria")
        },
@@ -442,7 +450,7 @@ sapply(variaveis_interesse,
   .[,p_gratifica := round(100*n_gratifica/n,1)] -> tab_p_gratifica
 
 
-### Evoluções de gratificação
+### > Evoluções de gratificação (início x fim) -----
 mes_atual <- max(por_cpf_gratifica$compet)
 por_cpf_gratifica %>%
   copy() %>%
@@ -474,17 +482,25 @@ por_cpf_gratifica %>%
     )-> evos_gratifica
 
 
+### > Evoluções de gratificação (mês a mês) -----
+por_cpf_gratifica %>%
+  copy() %>%
+  arrange(nu_cpf,compet) %>%
+  filter(compet >= mes_fim_lidera) %>%
+  group_by(nu_cpf) %>%
+  mutate(situacao_antes = head(gratificacao_dw,1),
+         melhoria = gratificacao_dw %in% 1 & situacao_antes %in% c(0,NA)) %>%
+  ungroup()  %>%
+  setDT()  -> evos_gratifica_mes
 
-# ==============================================================================.
-# SALVANDO ----
-# ==============================================================================.
+
+# > SALVANDO ----
 
 
-save(ativos_equidade_marginais,
-     equidade_chisq_marginais,
-     tab_p_gratifica,
+save(tab_p_gratifica,
      evos_gratifica,
-     file = 'data-raw/data_pfgp/lidera_equidade_marginais.rda')
+     evos_gratifica_mes,
+     file = 'data-raw/data_pfgp/lidera_gratificacoes.rda')
 
 
 

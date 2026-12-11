@@ -557,6 +557,8 @@ do.call(navset_tab, abas2)
 
 
 ```{r filtra_ajusta_grafico}
+load(file = '../data-raw/data_pfgp/lidera_gratificacoes.rda')
+
 tab_p_filtro <- tab_p_gratifica[categoria %in% c('geral','NEGRA',"Pessoa COM deficiência","Mulheres"),] %>% 
   .[,`:=`(ano_mes = paste0(compet,'01') %>% as.Date("%Y%m%d") ,
           categoria = ifelse(categoria == "NEGRA","Negros",categoria) %>% str_to_title())]
@@ -589,6 +591,35 @@ evos_gratifica_filtro <- evos_gratifica %>%
 # sankey com as evoluções por categorias de interesse
 split(evos_gratifica_filtro,by = 'categoria') %>% 
   lapply(constroi_sankey) -> list_sankey_gratifica
+
+
+# filtros nos grupos de intersse
+evos_gratifica_mes_filtro <- evos_gratifica_mes %>% 
+  copy %>% 
+  mutate(geral = 'geral') %>%  
+  melt(id.vars = c('nu_cpf','compet','melhoria'),
+       measure.vars = names(list_vars_plot) %>% append('geral'),
+       variable.name = 'variavel',
+       value.name = 'categoria') %>% 
+  filter(categoria %in% c('geral','NEGRA',"Pessoa COM deficiência","Mulheres")) %>% 
+  mutate(categoria = ifelse(categoria == "NEGRA","Negros",categoria) %>% str_to_title()) %>% 
+  setDT() %>% 
+  .[,.(.N,n_melhoria = sum(melhoria),p_melhoria = round(100*mean(melhoria),1)),
+    .(compet,categoria)]
+
+
+
+
+# série temporal de evoluções por categorias de interesse
+evos_gratifica_mes_filtro %>% 
+  ggplot_cat(
+    aes(x = compet, y = p_melhoria,col = categoria)
+  ) + 
+  geom_line(size = 0.8) + 
+  geom_point(size = 1.2) +
+  scale_x_continuous(breaks = lista_compet$max_mes) -> p_evo_gratifica
+
+plotly_evo_gratifica <- ggplotly_c(p_evo_gratifica)
 ```
 
 
@@ -596,7 +627,21 @@ O gráfico abaixo apresenta o percentual de egressos do LideraGov que são conte
 
 
 ```{r plot_linha_gratifica,fig.height = 6}
-pltly_gratifica
+layout_columns(
+    col_widths = c(6, 6), # 12 = 100% largura; 6 e 6 = 50% cada
+    pltly_gratifica,
+    plotly_evo_gratifica
+  ) -> layout_series_gratifica
+
+
+nav_panel(
+    title = "Incidência de gratificações e de ganhos de gratificação",
+    card(
+      layout_series_gratifica
+      )
+    )
+
+do.call(navset_tab,layout_series_gratifica)
 ```
 
 
