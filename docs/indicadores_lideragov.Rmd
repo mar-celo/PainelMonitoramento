@@ -573,7 +573,11 @@ tab_p_filtro %>%
   ) + 
   geom_line(size = 0.8) + 
   geom_point(size = 1.2) +
-  scale_x_continuous(breaks = lista_compet$max_mes) -> p_gratifica
+  scale_x_continuous(breaks = lista_compet$max_mes) +
+  labs(x = NULL,
+       categoria = NULL,
+       y = "% Sobre os egressos",
+       title = "Percentual de egressos com gratificação") -> p_gratifica
 
 pltly_gratifica <- ggplotly_c(p_gratifica)
 
@@ -617,31 +621,47 @@ evos_gratifica_mes_filtro %>%
   ) + 
   geom_line(size = 0.8) + 
   geom_point(size = 1.2) +
-  scale_x_continuous(breaks = lista_compet$max_mes) -> p_evo_gratifica
+  scale_x_continuous(breaks = lista_compet$max_mes) +
+  labs(x = NULL,
+       categoria = NULL,
+       y = "% Sobre os egressos",
+       title = "Percentual de ganhos de gratificação")-> p_evo_gratifica
 
 plotly_evo_gratifica <- ggplotly_c(p_evo_gratifica)
 ```
 
+## Indicador
 
-O gráfico abaixo apresenta o percentual de egressos do LideraGov que são contemplados por gratificações. Além do total de egressos, é possível acompanhar também os grupos focais para ações afirmativas: negros, mulheres e PCDs.
+O indicador apresenta a incidência de evoluções positivas quanto ao recebimento de gratificações. Cada egresso é acompanhado ao longo do tempo após a data estimada do fim da edição. Em cada período, o indicador quantifica os egressos que não eram contemplados com gratificação na data de finalização da edição, mas que possuem este benefício no período analisado.  Este valor é dividido total de egressos até o período corrente. Mais precisamente, o indicador é calculado por
+
+$$
+100 \times \frac{\text{Egressos sem gratificação que passaram a ganhar}}{\text{Total de egressos}}
+$$
+
+
+
+## Resultados
+
+O gráfico à esquerda apresenta o percentual de egressos do LideraGov que são contemplados por gratificações. Além do total de egressos, é possível acompanhar também os grupos focais para ações afirmativas: negros, mulheres e PCDs. Já o gráfico à direita apresenta o percentual, sobre o total de egressos, de servidores que não eram contemplados por gratificações e passaram a ser em cada período. O objetivo é averiguar qual a parcela de egressos que apresentaram evolução 'positiva', isto é, encerraram a edição sem gratificação e passaram a receber em algum momento.
 
 
 ```{r plot_linha_gratifica,fig.height = 6}
-layout_columns(
-    col_widths = c(6, 6), # 12 = 100% largura; 6 e 6 = 50% cada
-    pltly_gratifica,
-    plotly_evo_gratifica
-  ) -> layout_series_gratifica
+layout_series_gratifica <- layout_columns(
+  col_widths = c(6, 6),
+  pltly_gratifica,
+  plotly_evo_gratifica
+)
 
-
-nav_panel(
+abas <- list(
+  nav_panel(
     title = "Incidência de gratificações e de ganhos de gratificação",
     card(
       layout_series_gratifica
-      )
     )
+  )
+)
 
-do.call(navset_tab,layout_series_gratifica)
+do.call(navset_tab, abas)
 ```
 
 
