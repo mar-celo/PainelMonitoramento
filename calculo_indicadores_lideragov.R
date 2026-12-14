@@ -412,9 +412,6 @@ equidade_chisq_marginais[,`:=`(coef_contin = sqrt(qui_quadrado/n_categ))]
 
 save(ativos_equidade_marginais,
      equidade_chisq_marginais,
-     tab_p_gratifica,
-     evos_gratifica,
-     evos_gratifica_mes,
      file = 'data-raw/data_pfgp/lidera_equidade_marginais.rda')
 
 
@@ -450,6 +447,16 @@ sapply(variaveis_interesse,
   .[,p_gratifica := round(100*n_gratifica/n,1)] -> tab_p_gratifica
 
 
+## filtro apenas nas categorias de interesse
+tab_p_filtro <- tab_p_gratifica[categoria %in% c('geral','NEGRA',"Pessoa COM deficiência","Mulheres"),] %>%
+  .[,`:=`(ano_mes = paste0(compet,'01') %>% as.Date("%Y%m%d") ,
+          categoria = ifelse(categoria == "NEGRA","Negros",categoria) %>% str_to_title())]
+
+## lista de competências
+lista_compet <- tab_p_filtro[,.(max_mes = max(compet)),.(ano = substr(compet,1,4))]
+
+
+
 ### > Evoluções de gratificação (início x fim) -----
 mes_atual <- max(por_cpf_gratifica$compet)
 por_cpf_gratifica %>%
@@ -482,11 +489,23 @@ por_cpf_gratifica %>%
     )-> evos_gratifica
 
 
+# filtros nos grupos de intersse
+evos_gratifica_filtro <- evos_gratifica %>%
+  copy %>%
+  mutate(geral = 'geral') %>%
+  melt(id.vars = c('nu_cpf','t1','t2','d_fim_compet'),
+       measure.vars = variaveis_interesse %>% append('geral'),
+       variable.name = 'variavel',
+       value.name = 'categoria') %>%
+  filter(categoria %in% c('geral','NEGRA',"Pessoa COM deficiência","Mulheres")) %>%
+  mutate(categoria = ifelse(categoria == "NEGRA","Negros",categoria) %>% str_to_title())
+
 ### > Evoluções de gratificação (mês a mês) -----
 por_cpf_gratifica %>%
   copy() %>%
   arrange(nu_cpf,compet) %>%
-  filter(compet >= mes_fim_lidera) %>%
+  filter(compet >= mes_fim_lidera,
+         ativo) %>%
   group_by(nu_cpf) %>%
   mutate(situacao_antes = head(gratificacao_dw,1),
          melhoria = gratificacao_dw %in% 1 & situacao_antes %in% c(0,NA)) %>%
@@ -494,12 +513,31 @@ por_cpf_gratifica %>%
   setDT()  -> evos_gratifica_mes
 
 
+# filtros nos grupos de intersse
+evos_gratifica_mes_filtro <- evos_gratifica_mes %>%
+  copy %>%
+  mutate(geral = 'geral') %>%
+  melt(id.vars = c('nu_cpf','compet','melhoria'),
+       measure.vars = c('no_cor_origem_etnica_ag','sexo','pcd') %>% append('geral'),
+       variable.name = 'variavel',
+       value.name = 'categoria') %>%
+  filter(categoria %in% c('geral','NEGRA',"Pessoa COM deficiência","Mulheres")) %>%
+  mutate(categoria = ifelse(categoria == "NEGRA","Negros",categoria) %>% str_to_title()) %>%
+  setDT() %>%
+  .[,.(.N,n_melhoria = sum(melhoria),p_melhoria = round(100*mean(melhoria),1)),
+    .(compet,categoria)]
+
+
 # > SALVANDO ----
 
 
 save(tab_p_gratifica,
+     tab_p_filtro,
      evos_gratifica,
+     evos_gratifica_filtro,
      evos_gratifica_mes,
+     evos_gratifica_mes_filtro,
+     lista_compet,
      file = 'data-raw/data_pfgp/lidera_gratificacoes.rda')
 
 

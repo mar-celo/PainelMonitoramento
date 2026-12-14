@@ -559,11 +559,6 @@ do.call(navset_tab, abas2)
 ```{r filtra_ajusta_grafico}
 load(file = '../data-raw/data_pfgp/lidera_gratificacoes.rda')
 
-tab_p_filtro <- tab_p_gratifica[categoria %in% c('geral','NEGRA',"Pessoa COM deficiência","Mulheres"),] %>% 
-  .[,`:=`(ano_mes = paste0(compet,'01') %>% as.Date("%Y%m%d") ,
-          categoria = ifelse(categoria == "NEGRA","Negros",categoria) %>% str_to_title())]
-
-lista_compet <- tab_p_filtro[,.(max_mes = max(compet)),.(ano = substr(compet,1,4))]
 
 
 # série temporal por categorias de interesse
@@ -581,38 +576,10 @@ tab_p_filtro %>%
 
 pltly_gratifica <- ggplotly_c(p_gratifica)
 
-# filtros nos grupos de intersse
-evos_gratifica_filtro <- evos_gratifica %>% 
-  copy %>% 
-  mutate(geral = 'geral') %>%  
-  melt(id.vars = c('nu_cpf','t1','t2','d_fim_compet'),
-       measure.vars = names(list_vars_plot) %>% append('geral'),
-       variable.name = 'variavel',
-       value.name = 'categoria') %>% 
-  filter(categoria %in% c('geral','NEGRA',"Pessoa COM deficiência","Mulheres")) %>% 
-  mutate(categoria = ifelse(categoria == "NEGRA","Negros",categoria) %>% str_to_title())
 
 # sankey com as evoluções por categorias de interesse
 split(evos_gratifica_filtro,by = 'categoria') %>% 
   lapply(constroi_sankey) -> list_sankey_gratifica
-
-
-# filtros nos grupos de intersse
-evos_gratifica_mes_filtro <- evos_gratifica_mes %>% 
-  copy %>% 
-  mutate(geral = 'geral') %>%  
-  melt(id.vars = c('nu_cpf','compet','melhoria'),
-       measure.vars = names(list_vars_plot) %>% append('geral'),
-       variable.name = 'variavel',
-       value.name = 'categoria') %>% 
-  filter(categoria %in% c('geral','NEGRA',"Pessoa COM deficiência","Mulheres")) %>% 
-  mutate(categoria = ifelse(categoria == "NEGRA","Negros",categoria) %>% str_to_title()) %>% 
-  setDT() %>% 
-  .[,.(.N,n_melhoria = sum(melhoria),p_melhoria = round(100*mean(melhoria),1)),
-    .(compet,categoria)]
-
-
-
 
 # série temporal de evoluções por categorias de interesse
 evos_gratifica_mes_filtro %>% 
@@ -642,7 +609,45 @@ $$
 
 ## Resultados
 
-O gráfico à esquerda apresenta o percentual de egressos do LideraGov que são contemplados por gratificações. Além do total de egressos, é possível acompanhar também os grupos focais para ações afirmativas: negros, mulheres e PCDs. Já o gráfico à direita apresenta o percentual, sobre o total de egressos, de servidores que não eram contemplados por gratificações e passaram a ser em cada período. O objetivo é averiguar qual a parcela de egressos que apresentaram evolução 'positiva', isto é, encerraram a edição sem gratificação e passaram a receber em algum momento.
+
+
+Os diagramas de Sankey abaixo mostram o status de cada egresso no fim de sua edição do LideraGov e a sua situação observada no mês com dados mais recentes, `r lista_compet[,max(max_mes) %>% paste0('01') %>% as.Date(format = "%Y%m%d") %>% format("%B de %Y")]`, no que diz respeito ao recebimento de gratificações.
+
+```{r sankey_gratifica,fig.width=15}
+# Lista para guardar as abas
+abas3 <- list()
+
+vars_sankey <- names(list_sankey_gratifica)
+
+i <- 0
+for(lst in vars_sankey){
+  i <- i + 1
+  # cat(paste0("\n\n## ",list_vars_plot[lst],"\n\n"))
+  list_sankey_gratifica[[lst]]  -> g3
+  
+  
+  # 2. bscols() do crosstalk cria o layout grid nativo para widgets
+  layout_loop <- layout_columns(
+    col_widths = 12, # 12 = 100% largura; 6 e 6 = 50% cada
+    g3
+  )
+  
+  # 3. Guardar como uma aba do Bootstrap
+  abas3[[i]] <- nav_panel(
+    title = lst,
+    card(
+      layout_loop
+      )
+    )
+  
+  cat('\n\n')
+}
+
+# 4. Renderizar o painel de abas completo de uma só vez
+do.call(navset_tab, abas3)
+```
+
+O gráfico à esquerda apresenta o percentual de egressos do LideraGov, com vínculo ativo, que são contemplados por gratificações. Além do total de egressos, é possível acompanhar também os grupos focais para ações afirmativas: negros, mulheres e PCDs. Já o gráfico à direita apresenta o percentual, sobre o total de egressos, de servidores que não eram contemplados por gratificações e passaram a ser em cada período. O objetivo é averiguar qual a parcela de egressos que apresentaram evolução 'positiva', isto é, encerraram a edição sem gratificação e passaram a receber em algum momento.
 
 
 ```{r plot_linha_gratifica,fig.height = 6}
@@ -664,42 +669,6 @@ abas <- list(
 do.call(navset_tab, abas)
 ```
 
-
-Os diagramas de Sankey abaixo mostram o status de cada egresso no fim de sua edição do LideraGov e a sua situação atual, no que diz respeito ao recebimento de gratificações.
-
-```{r sankey_gratifica}
-# Lista para guardar as abas
-abas3 <- list()
-
-vars_sankey <- names(list_sankey_gratifica)
-
-i <- 0
-for(lst in vars_sankey){
-  i <- i + 1
-  # cat(paste0("\n\n## ",list_vars_plot[lst],"\n\n"))
-  list_sankey_gratifica[[lst]]  -> g3
-  
-  
-  # 2. bscols() do crosstalk cria o layout grid nativo para widgets
-  layout_loop <- layout_columns(
-    col_widths = c(6, 6), # 12 = 100% largura; 6 e 6 = 50% cada
-    g3
-  )
-  
-  # 3. Guardar como uma aba do Bootstrap
-  abas3[[i]] <- nav_panel(
-    title = lst,
-    card(
-      layout_loop
-      )
-    )
-  
-  cat('\n\n')
-}
-
-# 4. Renderizar o painel de abas completo de uma só vez
-do.call(navset_tab, abas3)
-```
 
 
 # Lideranças
