@@ -28,6 +28,7 @@ library(crosstalk)
 library(networkD3)
 library(bslib)
 library(shiny)
+library(zoo)
 source("../R/utils_pfgp.R")
 
 
@@ -67,24 +68,43 @@ txt_geom_size <- 3
 constroi_sankey <- function(dt){
   stopifnot(all(c('t1','t2') %in% names(dt)))
   
+  # labels
+  
   # Fluxos
-  links <- dt %>% setDT %>% .[,.(value = .N),.(source = t1,target = paste0(t2," "))]
+  links <- dt %>% setDT %>% .[,.(value = .N),
+                              .(source = as.numeric(t1),
+                                target = as.numeric(t2) + n_distinct(t1)
+                                )
+                              ] 
+  
+  # if(is.factor(links$target)){
+  #   levels(links$target) <- paste0(levels(links$target)," ")
+  # }
+    
   
   # Nós
+  # 1. Definir a ordem crescente comum
+  ordem <- sort(unique(c(
+    as.character(links$source),
+    as.character(links$target)
+    )))
+  
+  # 2. Criar os nós na ordem definida
   nodes <- data.frame(
-    name = links[,.(source,target)]  %>% unlist() %>% unique
-  )
+    name = ordem
+    )
   
-  stopifnot(all(links$source %in% nodes$name) & all(links$source %in% nodes$name))
-  
-  # Criar lista de nós
-  
-  # Converter source e target para índices numéricos
+  # 3. Converter source e target para índices numéricos
   links <- links %>%
     mutate(
-      source = match(source, nodes$name) - 1,
-      target = match(target, nodes$name) - 1
+      source = match(as.character(source), ordem) - 1,
+      target = match(as.character(target), ordem) - 1
       )
+  
+  # stopifnot(all(links$source %in% nodes$name) & all(links$source %in% nodes$name))
+  
+  # Criar lista de nós
+
   
   # Diagrama
   sankeyNetwork(
@@ -96,8 +116,49 @@ constroi_sankey <- function(dt){
     NodeID = "name",
     fontSize = 12,
     nodeWidth = 25,
-    sinksRight = TRUE
+    sinksRight = TRUE,
+    iterations = 0
   )
+}
+
+
+construir_sankey2 <- function(dt){
+stopifnot(all(c("t1", "t2") %in% names(dt)))
+
+# 1. Preservar níveis originais
+ordem <- levels(dt$t1)
+
+# 2. Construir fluxos
+links <- dt %>%
+  data.table::as.data.table() %>%
+  .[, .(value = .N),
+    .(source = as.character(t1),
+      target = as.character(t2))]
+
+# 3. Criar nós: source e target
+nodes <- data.frame(
+  name = c(ordem, paste0(ordem, " ")),
+  group = c(ordem, ordem)
+)
+# 4. Índices dos nós
+links$source <- match(links$source, ordem) - 1L
+
+links$target <- match(links$target, ordem) - 1L + length(ordem)
+
+# 5. Sankey
+sankeyNetwork(
+  Links = links,
+  Nodes = nodes,
+  Source = "source",
+  Target = "target",
+  Value = "value",
+  NodeID = "name",
+  NodeGroup = "group",
+  fontSize = 12,
+  nodeWidth = 25,
+  sinksRight = TRUE,
+  iterations = 0
+)
 }
 ```
 
@@ -550,6 +611,139 @@ do.call(navset_tab, abas2)
 ```
 
 
+
+
+# Lideranças
+
+
+
+```{r filtra_ajusta_grafico_f}
+load(file = '../data-raw/data_pfgp/lidera_funcoes.rda')
+tab_p_funcao_filtro <-
+  tab_p_funcao_filtro %>% 
+  mutate(anomes = paste0(compet,'01') %>% as.Date("%Y%m%d") %>% as.yearmon(),
+         ano = year(anomes))
+
+
+# série temporal por categorias de interesse
+tab_p_funcao_filtro %>% 
+  split(by = 'categoria') %>% 
+  sapply(function(dt_){
+    dt_ %>% 
+    filter(compet %in% lista_compet_funcoes$max_mes) %>% 
+      ggplot_cat(
+        aes(x = ano, y = p_nivel,fill =nivel_lideranca )
+        ) + 
+      geom_col(width = 0.8) + 
+      # geom_point(size = 1.2) +
+      scale_x_continuous(breaks = as.numeric(lista_compet_funcoes$ano)) +
+      labs(x = NULL,
+           categoria = NULL,
+           y = "% Sobre os egressos",
+           title = "Percentual de egressos com gratificação") -> p
+    p
+    },
+    simplify = F) -> p_funcao
+
+pltly_funcao <- lapply(p_funcao,ggplotly_c)
+
+
+# sankey com as evoluções por categorias de interesse
+split(evos_funcao_filtro,by = 'categoria') %>% 
+  lapply(constroi_sankey) -> list_sankey_gratifica
+
+
+# série temporal de evoluções por categorias de interesse
+evos_gratifica_mes_filtro %>% 
+  ggplot_cat(
+    aes(x = compet, y = p_melhoria,col = categoria)
+  ) + 
+  geom_line(size = 0.8) + 
+  geom_point(size = 1.2) +
+  scale_x_continuous(breaks = lista_compet$max_mes) +
+  labs(x = NULL,
+       categoria = NULL,
+       y = "% Sobre os egressos",
+       title = "Percentual de ganhos de gratificação")-> p_evo_gratifica
+
+plotly_evo_gratifica <- ggplotly_c(p_evo_gratifica)
+```
+
+## Indicador
+
+O indicador apresenta a incidência de evoluções positivas quanto ao recebimento de gratificações. Cada egresso é acompanhado ao longo do tempo após a data estimada do fim da edição. Em cada período, o indicador quantifica os egressos que não eram contemplados com gratificação na data de finalização da edição, mas que possuem este benefício no período analisado.  Este valor é dividido total de egressos até o período corrente. Mais precisamente, o indicador é calculado por
+
+$$
+100 \times \frac{\text{Egressos sem gratificação que passaram a ganhar}}{\text{Total de egressos}}
+$$
+
+
+
+## Resultados
+
+
+
+Os diagramas de Sankey abaixo mostram o status de cada egresso no fim de sua edição do LideraGov e a sua situação observada no mês com dados mais recentes, `r lista_compet[,max(max_mes) %>% paste0('01') %>% as.Date(format = "%Y%m%d") %>% format("%B de %Y")]`, no que diz respeito ao recebimento de gratificações.
+
+```{r sankey_funcao,fig.width=15}
+# Lista para guardar as abas
+abas3 <- list()
+
+vars_sankey <- names(list_sankey_gratifica)
+
+i <- 0
+for(lst in vars_sankey){
+  i <- i + 1
+  # cat(paste0("\n\n## ",list_vars_plot[lst],"\n\n"))
+  list_sankey_gratifica[[lst]]  -> g3
+  
+  
+  # 2. bscols() do crosstalk cria o layout grid nativo para widgets
+  layout_loop <- layout_columns(
+    col_widths = 12, # 12 = 100% largura; 6 e 6 = 50% cada
+    g3
+  )
+  
+  # 3. Guardar como uma aba do Bootstrap
+  abas3[[i]] <- nav_panel(
+    title = lst,
+    card(
+      layout_loop
+      )
+    )
+  
+  cat('\n\n')
+}
+
+# 4. Renderizar o painel de abas completo de uma só vez
+do.call(navset_tab, abas3)
+```
+
+O gráfico à esquerda apresenta o percentual de egressos do LideraGov, com vínculo ativo, que são contemplados por gratificações. Além do total de egressos, é possível acompanhar também os grupos focais para ações afirmativas: negros, mulheres e PCDs. Já o gráfico à direita apresenta o percentual, sobre o total de egressos, de servidores que não eram contemplados por gratificações e passaram a ser em cada período. O objetivo é averiguar qual a parcela de egressos que apresentaram evolução 'positiva', isto é, encerraram a edição sem gratificação e passaram a receber em algum momento.
+
+
+```{r plot_linha_funcao,fig.height = 6}
+layout_series_gratifica <- layout_columns(
+  col_widths = c(6, 6),
+  pltly_gratifica,
+  plotly_evo_gratifica
+)
+
+abas <- list(
+  nav_panel(
+    title = "Incidência de gratificações e de ganhos de gratificação",
+    card(
+      layout_series_gratifica
+    )
+  )
+)
+
+do.call(navset_tab, abas)
+```
+
+
+
+
 # Gratificações
 
 
@@ -669,6 +863,3 @@ abas <- list(
 do.call(navset_tab, abas)
 ```
 
-
-
-# Lideranças

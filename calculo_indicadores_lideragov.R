@@ -587,7 +587,7 @@ save(tab_p_gratifica,
 
 
 
-### > Percentuais com gratificação ---
+### > Percentuais por função ---
 variaveis_interesse <- c("no_cor_origem_etnica_ag","sexo","pcd")
 sapply(variaveis_interesse,
        function(vr){
@@ -621,7 +621,7 @@ lista_compet_funcoes <- tab_p_funcoes_filtro[,.(max_mes = max(compet)),.(ano = s
 
 
 
-### > Evoluções de gratificação (início x fim) -----
+### > Evoluções de função (início x fim) -----
 mes_atual <- max(tab_p_funcoes$compet)
 por_cpf_mes %>%
   copy() %>%
