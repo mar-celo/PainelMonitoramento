@@ -86,6 +86,44 @@ por_cpf_dw <- read_xlsx("data-raw/data_pfgp/LideraGOV_Gratificacoes.xlsx",
 # C. Ajustes e agregações ----
 # ==============================================================================.
 
+#### > Equivalência de funções-----
+
+## tabela de equivalências da Luciana
+de_para_funcoes <- read_xlsx("data-raw/data_pfgp/EquivalenciaFuncoes_dez26.xlsx") %>%
+  janitor::clean_names() %>%
+  setDT() %>%
+  unique() %>%
+  .[,sg_niv_fun := gsub("-(0{1,})","-",subnivel_funcao)]
+
+
+## juntando com tabelão
+tabelao_lidera_ficha.dt <- left_join(
+  tabelao_lidera_ficha.dt,
+  de_para_funcoes[,.(funcao,subnivel_funcao,sg_niv_fun,nivel_cce_fce)] %>% unique,
+  by = c("sg_niv_fun")
+)
+
+## regras para nível NA: se não tem função, -1. Se tem, mas sem equivalencia, 0
+tabelao_lidera_ficha.dt[,nivel_cce_fce :=
+                          ifelse(is.na(sg_funcao),
+                                 -1,
+                                 ifelse(is.na(nivel_cce_fce),
+                                        0,
+                                        nivel_cce_fce)
+                                 )]
+
+## níveis de liderança
+tabelao_lidera_ficha.dt[,nivel_lideranca := cut(nivel_cce_fce,
+                                                breaks = c(-1,0,1,5,15,18),
+                                                include.lowest = T,
+                                                right = F,
+                                                labels = c("Sem função",
+                                                           "Com função não equivalente",
+                                                           "Baixa Liderança",
+                                                           "Média Liderança",
+                                                           "Alta Liderança"),
+                                                ordered = T)]
+
 
 #### > Agregados por CPF -----
 
@@ -100,12 +138,14 @@ por_cpf_mes <-
            co_sexo,
            no_cor_origem_etnica,
            pcd,
-           compet#,
-           # sg_funcao,
-           # sg_niv_fun
+           compet
   ) %>%
-  summarise(ativo = any(var_0001_situacao %in% "ATIVO",na.rm = T),
-            gratificacao = any(!is.na(no_rubrica),na.rm = T)) %>%
+  # agregados por CPF de coisas que podem variar por vínculo
+  summarise(nvinc = n(),
+            ativo = any(var_0001_situacao %in% "ATIVO",na.rm = T),
+            gratificacao = any(!is.na(no_rubrica),na.rm = T),
+            nivel_cce_fce = max(nivel_cce_fce),
+            nivel_lideranca = max(nivel_lideranca)) %>%
   ungroup() %>%
   arrange(nu_cpf,
           compet) %>%
@@ -131,33 +171,31 @@ por_cpf_mes <-
 
 ## por ano
 por_cpf_ano <-
-  tabelao_lidera_ficha.dt %>%
+  tabelao_lidera_ficha.dt  %>%
+  # captando a última informação sociodemográfica de cada CPF
+  group_by(nu_cpf) %>%
+  mutate(co_sexo = tail(co_sexo,1),
+         no_cor_origem_etnica = tail(no_cor_origem_etnica,1),
+         pcd = tail(pcd,1)) %>%
+  ungroup %>%
   mutate(ano = substr(compet,1,4)%>% as.numeric,
          ano_inicio_lidera = substr(mes_inicio_lidera,1,4) %>% as.numeric,
          ano_fim_lidera = substr(mes_fim_lidera,1,4)%>% as.numeric) %>%
   arrange(nu_cpf,compet) %>%
   group_by(nu_cpf,
+           co_sexo,
+           no_cor_origem_etnica,
+           pcd,
            ano_inicio_lidera,
            ano_fim_lidera,
-           # co_sexo,
-           # no_cor_origem_etnica,
-           # pcd,
-           ano#,
-           # sg_funcao,
-           # sg_niv_fun
-  ) %>%
+           ano) %>%
   summarise(ativo = any(var_0001_situacao %in% "ATIVO",na.rm = T),
             gratificacao = any(!is.na(no_rubrica),na.rm = T),
-            # última informação de sexo no ano
-            co_sexo = tail(co_sexo,1),
-
-            #última informação de cor/origem étnica no ano
-            no_cor_origem_etnica = tail(no_cor_origem_etnica,1),
-
-            #última informação sobre PCD no ano
-            pcd = tail(pcd,1) ) %>%
+            # maior nível de CCE/FCE no ano
+            nivel_cce_fce = max(nivel_cce_fce),
+            nivel_lideranca = max(nivel_lideranca)) %>%
   ungroup() %>%
-  arrange(nu_cpf,ano) %>%
+  arrange(nu_cpf,ano)%>%
   collect() %>%
   setDT()  %>%
   # compatibilizações de colunas
@@ -540,5 +578,133 @@ save(tab_p_gratifica,
      lista_compet,
      file = 'data-raw/data_pfgp/lidera_gratificacoes.rda')
 
+
+
+
+# ==============================================================================.
+# F. Funções ----
+# ==============================================================================.
+
+
+
+### > Percentuais com gratificação ---
+variaveis_interesse <- c("no_cor_origem_etnica_ag","sexo","pcd")
+sapply(variaveis_interesse,
+       function(vr){
+         por_cpf_mes[(ativo & compet >= mes_fim_lidera),
+                           .(variavel = vr,
+                             n = .N),
+                           by = c("compet","nivel_lideranca",vr)] %>%
+           setnames(vr,"categoria")
+       },
+       simplify = F) %>% rbindlist(fill = T) %>%
+  list(
+    por_cpf_mes[(ativo & compet >= mes_fim_lidera),
+                .(variavel = "geral",
+                  categoria = "geral",
+                  n = .N),
+                by = c("compet","nivel_lideranca")],
+    .)%>% rbindlist(fill = T) %>%
+  setorder(variavel,categoria,compet,nivel_lideranca) %>%
+  setDT( ) %>%
+  .[,p_nivel := round(100*n/sum(n),2),
+    .(variavel,categoria,compet)] -> tab_p_funcao
+
+
+## filtro apenas nas categorias de interesse
+tab_p_funcao_filtro <- tab_p_funcoes[categoria %in% c('geral','NEGRA',"Pessoa COM deficiência","Mulheres"),] %>%
+  .[,`:=`(ano_mes = paste0(compet,'01') %>% as.Date("%Y%m%d") ,
+          categoria = ifelse(categoria == "NEGRA","Negros",categoria) %>% str_to_title())]
+
+## lista de competências
+lista_compet_funcoes <- tab_p_funcoes_filtro[,.(max_mes = max(compet)),.(ano = substr(compet,1,4))]
+
+
+
+### > Evoluções de gratificação (início x fim) -----
+mes_atual <- max(tab_p_funcoes$compet)
+por_cpf_mes %>%
+  copy() %>%
+  filter(compet == mes_fim_lidera | compet == mes_atual ) %>%
+  mutate(d_fim_compet =
+           difftime(
+             paste0(compet,'01') %>% as.Date("%Y%m%d"),
+             paste0(mes_fim_lidera,'01') %>% as.Date("%Y%m%d"),
+             units = 'days'
+           ) %>% as.numeric(),
+         condicao = ifelse(!ativo,
+                           "Inativo",
+                           as.character(nivel_lideranca)
+                           )
+         ) %>%
+  arrange(nu_cpf,compet) %>%
+  group_by(nu_cpf) %>%
+  mutate(d_fim_compet = max(d_fim_compet),
+         ordem_mes = paste0("t",1:n())) %>%
+  ungroup()  %>%
+  setDT() %>%
+  dcast(
+    formula = c('nu_cpf','d_fim_compet',variaveis_interesse) %>%
+      paste0(collapse = " + ") %>%
+      paste0(" ~ ordem_mes") %>%
+      as.formula(),
+    value.var = "condicao"
+  ) %>%
+  .[,`:=`(
+    t1 = factor(t1,levels = c("Inativo",levels(tab_p_funcoes$nivel_lideranca)),ordered = T),
+    t2 = factor(t2,levels = c("Inativo",levels(tab_p_funcoes$nivel_lideranca)),ordered = T)
+  )]-> evos_funcao
+
+
+# filtros nos grupos de intersse
+evos_funcao_filtro <- evos_funcao %>%
+  copy %>%
+  mutate(geral = 'geral') %>%
+  melt(id.vars = c('nu_cpf','t1','t2','d_fim_compet'),
+       measure.vars = variaveis_interesse %>% append('geral'),
+       variable.name = 'variavel',
+       value.name = 'categoria') %>%
+  filter(categoria %in% c('geral','NEGRA',"Pessoa COM deficiência","Mulheres")) %>%
+  mutate(categoria = ifelse(categoria == "NEGRA","Negros",categoria) %>% str_to_title())
+
+### > Evoluções de função (mês a mês) -----
+por_cpf_mes %>%
+  copy() %>%
+  arrange(nu_cpf,compet) %>%
+  filter(compet >= mes_fim_lidera,
+         ativo) %>%
+  group_by(nu_cpf) %>%
+  mutate(situacao_antes = head(nivel_cce_fce,1),
+         melhoria = nivel_cce_fce > situacao_antes) %>%
+  ungroup()  %>%
+  setDT()  -> evos_funcao_mes
+
+
+# filtros nos grupos de intersse
+evos_funcao_mes_filtro <- evos_funcao_mes %>%
+  copy %>%
+  mutate(geral = 'geral') %>%
+  melt(id.vars = c('nu_cpf','compet','melhoria'),
+       measure.vars = c('no_cor_origem_etnica_ag','sexo','pcd') %>% append('geral'),
+       variable.name = 'variavel',
+       value.name = 'categoria') %>%
+  filter(categoria %in% c('geral','NEGRA',"Pessoa COM deficiência","Mulheres")) %>%
+  mutate(categoria = ifelse(categoria == "NEGRA","Negros",categoria) %>% str_to_title()) %>%
+  setDT() %>%
+  .[,.(.N,n_melhoria = sum(melhoria),p_melhoria = round(100*mean(melhoria),1)),
+    .(compet,categoria)]
+
+
+# > SALVANDO ----
+
+
+save(tab_p_funcao,
+     tab_p_funcao_filtro,
+     evos_funcao,
+     evos_funcao_filtro,
+     evos_funcao_mes,
+     evos_funcao_mes_filtro,
+     lista_compet_funcoes,
+     file = 'data-raw/data_pfgp/lidera_funcoes.rda')
 
 
