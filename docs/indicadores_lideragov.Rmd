@@ -665,7 +665,7 @@ tab_p_funcao_filtro %>%
       labs(x = NULL,
            categoria = NULL,
            y = "% Sobre os egressos",
-           title = "Percentual de egressos por nível de liderança") -> p
+           title = "% Egressos por \n nível de liderança") -> p
     p
     },
     simplify = F) -> p_funcao
@@ -689,9 +689,22 @@ evos_funcao_mes_filtro %>%
   labs(x = NULL,
        categoria = NULL,
        y = "% Sobre os egressos",
-       title = "% Egressos com aumento no nível de função")-> p_evo_funcao
+       title = "% Egressos com aumento no \n nível de função")-> p_evo_funcao
 
 plotly_evo_funcao <- ggplotly_c(p_evo_funcao)
+
+
+# Evoluções para o texto
+evos_funcao_filtro[,.N,.(categoria,t1,t2)] %>% 
+  .[,`:=`(p_ini = 100*N/sum(N)),.(categoria,t1)] -> tab_evos_funcao
+
+maior_manutencao <- tab_evos_funcao[as.character(t1) == as.character(t2),] %>% 
+  filter(N > 1) %>% 
+  setorder(categoria,-p_ini) %>% 
+  group_by(categoria) %>% 
+  slice_head(n = 1) %>% 
+  ungroup %>% 
+  setDT()
 ```
 
 ## Indicador
@@ -707,7 +720,13 @@ Para o cálculo do indicador, foi elaborada uma tabela de equivalência que asso
 ## Resultados
 
 
-Os diagramas de Sankey abaixo mostram o fluxo de transição entre níveis de liderança dos egressos, considerando o status inicial, no fim de sua edição do LideraGov, e a sua situação observada no mês com dados mais recentes, `r lista_compet_funcoes[,max(max_mes) %>% paste0('01') %>% as.Date(format = "%Y%m%d") %>% format("%B de %Y")]`.
+Os diagramas de Sankey abaixo mostram o fluxo de transição entre níveis de liderança dos egressos, considerando o status inicial, no fim de sua edição do LideraGov, e a sua situação observada no mês com dados mais recentes, `r lista_compet_funcoes[,max(max_mes) %>% paste0('01') %>% as.Date(format = "%Y%m%d") %>% format("%B de %Y")]`. Os níveis dividem-se em 'Baixa Liderança', para níveis FCE/CCE, ou equivalentes, entre 1 e 4; 'Média Liderança', para níveis 5 a 14 e 'Alta Liderança', que considera os níveis 15 a 18. Funções sem equivalência com FCE/CCE foram classificadas em 'Com função não equivalente'. Por último, há uma categoria para os egressos que não possuem nenhuma função.
+
+Entre os egressos que finalizaram sua edição sem ocupar função, `r tab_evos_funcao[categoria == "Geral" & t1 == "Sem função" & t2 > "Sem função",.(N = sum(N),p_ini = sum(p_ini))]-> f1;f1$N` (cerca de `r round(f1$p_ini,1)`%) ocuparam algum nível de liderança. Entre Negros e mulheres, estes valores são, respectivamente, `r tab_evos_funcao[categoria == "Negros" & t1 == "Sem função" & t2 > "Sem função",.(N = sum(N),p_ini = sum(p_ini))]-> f2;f2$N` (`r round(f2$p_ini,1)`%) e `r tab_evos_funcao[categoria == "Mulheres" & t1 == "Sem função" & t2 > "Sem função",.(N = sum(N),p_ini = sum(p_ini))]-> f3;f3$N` (cerca de `r round(f3$p_ini,1)`%).
+
+Ao considerar as transições de 'manutenção', casos em que os egressos se mantém no mesmo nível de liderança que ocupavam ao fim da edição, e considerando apenas as transições com pelo menos 2 egressos, foi possível observar uma maior incidência de egressos que se mantém na `r maior_manutencao[categoria == "Geral",t1]`. Considerando `r maior_manutencao[categoria != "Geral",.(cat = lista_e(categoria),niveis = lista_e(t1))]->maiores_cat;maiores_cat$cat`, os níveis com maior manutenção foram, respetivamente, `r maiores_cat$niveis`.
+
+
 
 ```{r sankey_funcao,fig.width=15}
 # Lista para guardar as abas
@@ -720,6 +739,10 @@ for(lst in vars_sankey){
   i <- i + 1
   # cat(paste0("\n\n## ",list_vars_plot[lst],"\n\n"))
   list_sankey_funcao[[lst]]  -> g3
+  
+  # 1. Força largura responsiva e altura fixa desejada
+  g3$width <- "100%"
+  g3$height <- 450
   
   # 3. Guardar como uma aba do Bootstrap
   abas3[[i]] <- nav_panel(
@@ -855,7 +878,7 @@ Os diagramas de Sankey abaixo mostram o status de cada egresso no fim de sua edi
 
 ```{r sankey_gratifica,fig.width=15}
 # Lista para guardar as abas
-abas3 <- list()
+abas5 <- list()
 
 vars_sankey <- names(list_sankey_gratifica) %>% sort()
 
@@ -865,18 +888,15 @@ for(lst in vars_sankey){
   # cat(paste0("\n\n## ",list_vars_plot[lst],"\n\n"))
   list_sankey_gratifica[[lst]]  -> g3
   
-  
-  # 2. bscols() do crosstalk cria o layout grid nativo para widgets
-  layout_loop <- layout_columns(
-    col_widths = 12, # 12 = 100% largura; 6 e 6 = 50% cada
-    g3
-  )
+  # 1. Força largura responsiva e altura fixa desejada
+  g3$width <- "100%"
+  g3$height <- 450
   
   # 3. Guardar como uma aba do Bootstrap
-  abas3[[i]] <- nav_panel(
+  abas5[[i]] <- nav_panel(
     title = lst,
     card(
-      layout_loop
+      g3
       )
     )
   
@@ -884,8 +904,11 @@ for(lst in vars_sankey){
 }
 
 # 4. Renderizar o painel de abas completo de uma só vez
-do.call(navset_tab, abas3)
+do.call(navset_tab, abas5)
 ```
+
+
+
 
 O gráfico à esquerda apresenta o percentual de egressos do LideraGov, com vínculo ativo, que são contemplados por gratificações. Além do total de egressos, é possível acompanhar também os grupos focais para ações afirmativas: negros, mulheres e PCDs. Já o gráfico à direita apresenta o percentual, sobre o total de egressos, de servidores que não eram contemplados por gratificações e passaram a ser em cada período. O objetivo é averiguar qual a parcela de egressos que apresentaram evolução 'positiva', isto é, encerraram a edição sem gratificação e passaram a receber em algum momento.
 

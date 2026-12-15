@@ -231,3 +231,18 @@ likert_vozes <- function(etl_dt,q,concordancia = F,colsby = NULL){
   return(p)
 }
 
+
+
+
+lista_e <- function(x,conexao = " e "){
+  # x <- unique(x)
+  if(length(x) > 1){
+    y <- paste(head(x,-1),collapse = ", ")
+    z <- tail(x,1)
+    paste(y,z,sep = conexao)
+  }else{
+    x
+  }
+}
+
+
