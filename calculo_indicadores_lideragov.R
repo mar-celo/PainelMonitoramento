@@ -612,17 +612,17 @@ sapply(variaveis_interesse,
 
 
 ## filtro apenas nas categorias de interesse
-tab_p_funcao_filtro <- tab_p_funcoes[categoria %in% c('geral','NEGRA',"Pessoa COM deficiência","Mulheres"),] %>%
+tab_p_funcao_filtro <- tab_p_funcao[categoria %in% c('geral','NEGRA',"Pessoa COM deficiência","Mulheres"),] %>%
   .[,`:=`(ano_mes = paste0(compet,'01') %>% as.Date("%Y%m%d") ,
           categoria = ifelse(categoria == "NEGRA","Negros",categoria) %>% str_to_title())]
 
 ## lista de competências
-lista_compet_funcoes <- tab_p_funcoes_filtro[,.(max_mes = max(compet)),.(ano = substr(compet,1,4))]
+lista_compet_funcoes <- tab_p_funcao[,.(max_mes = max(compet)),.(ano = substr(compet,1,4))]
 
 
 
 ### > Evoluções de função (início x fim) -----
-mes_atual <- max(tab_p_funcoes$compet)
+mes_atual <- max(tab_p_funcao$compet)
 por_cpf_mes %>%
   copy() %>%
   filter(compet == mes_fim_lidera | compet == mes_atual ) %>%
@@ -651,8 +651,8 @@ por_cpf_mes %>%
     value.var = "condicao"
   ) %>%
   .[,`:=`(
-    t1 = factor(t1,levels = c("Inativo",levels(tab_p_funcoes$nivel_lideranca)),ordered = T),
-    t2 = factor(t2,levels = c("Inativo",levels(tab_p_funcoes$nivel_lideranca)),ordered = T)
+    t1 = factor(t1,levels = c(levels(tab_p_funcao$nivel_lideranca)),ordered = T),
+    t2 = factor(t2,levels = c("Inativo",levels(tab_p_funcao$nivel_lideranca)),ordered = T)
   )]-> evos_funcao
 
 
