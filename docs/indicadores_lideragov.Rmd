@@ -72,15 +72,16 @@ constroi_sankey <- function(dt){
   # 1. Definir a ordem crescente comum
   if(is.factor(dt$t1)){
     ordem <- c(
-      levels(dt$t1),
-      levels(dt$t2) %>% paste0(" ")
+      levels(dt$t1) %>% intersect(unique(dt$t1)) %>% .[length(.):1],
+      levels(dt$t2) %>% intersect(unique(dt$t2)) %>% paste0(" ") %>% .[length(.):1]
       ) 
   }else{
     ordem <- c(
-      unique(dt$t1),
-      unique(dt$t2) %>% paste0(" ")
+      unique(dt$t1) %>% intersect(unique(dt$t1)) %>% .[length(.):1],
+      unique(dt$t2)  %>% intersect(unique(dt$t2))  %>% paste0(" ") %>% .[length(.):1]
       ) 
   }
+  
   
   # Fluxos
   links <- dt %>% setDT %>% .[,.(value = .N),
@@ -676,6 +677,7 @@ plotly_funcao <- lapply(p_funcao,ggplotly_c)
 # sankey com as evoluções por categorias de interesse
 split(evos_funcao_filtro,by = 'categoria') %>% 
   lapply(constroi_sankey) -> list_sankey_funcao
+
 
 
 # série temporal de evoluções por categorias de interesse

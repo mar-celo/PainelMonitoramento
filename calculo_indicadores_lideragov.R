@@ -114,11 +114,10 @@ tabelao_lidera_ficha.dt[,nivel_cce_fce :=
 
 ## níveis de liderança
 tabelao_lidera_ficha.dt[,nivel_lideranca := cut(nivel_cce_fce,
-                                                breaks = c(-1,0,1,5,15,18),
+                                                breaks = c(-1,1,5,15,18),
                                                 include.lowest = T,
                                                 right = F,
                                                 labels = c("Sem função",
-                                                           "Com função não equivalente",
                                                            "Baixa Liderança",
                                                            "Média Liderança",
                                                            "Alta Liderança"),
