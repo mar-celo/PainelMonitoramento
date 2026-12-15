@@ -650,7 +650,7 @@ por_cpf_mes %>%
     value.var = "condicao"
   ) %>%
   .[,`:=`(
-    t1 = factor(t1,levels = c(levels(tab_p_funcao$nivel_lideranca)),ordered = T),
+    t1 = factor(t1,levels = c("Inativo",levels(tab_p_funcao$nivel_lideranca)),ordered = T),
     t2 = factor(t2,levels = c("Inativo",levels(tab_p_funcao$nivel_lideranca)),ordered = T)
   )]-> evos_funcao
 

@@ -662,9 +662,11 @@ tab_p_funcao_filtro %>%
         ) + 
       geom_col(width = 0.8) + 
       # geom_point(size = 1.2) +
-      scale_x_continuous(breaks = as.numeric(lista_compet_funcoes$ano)) +
+      scale_x_continuous(breaks = as.numeric(lista_compet_funcoes$ano))+ 
+      guides(fill = guide_legend(ncol = 2)) +
       labs(x = NULL,
            categoria = NULL,
+           fill = NULL,
            y = "% Sobre os egressos",
            title = "% Egressos por \n nível de liderança") -> p
     p
@@ -689,7 +691,7 @@ evos_funcao_mes_filtro %>%
   geom_point(size = 1.2) +
   scale_x_continuous(breaks = as.numeric(lista_compet_funcoes$ano)) +
   labs(x = NULL,
-       categoria = NULL,
+       col = NULL,
        y = "% Sobre os egressos",
        title = "% Egressos com aumento no \n nível de função")-> p_evo_funcao
 
@@ -835,7 +837,7 @@ tab_p_filtro %>%
   geom_point(size = 1.2) +
   scale_x_continuous(breaks = as.numeric(lista_compet$ano)) +
   labs(x = NULL,
-       categoria = NULL,
+       col = NULL,
        y = "% Sobre os egressos",
        title = "Percentual de egressos com gratificação") -> p_gratifica
 
@@ -855,7 +857,7 @@ evos_gratifica_mes_filtro %>%
   geom_point(size = 1.2) +
   scale_x_continuous(breaks = as.numeric(lista_compet$ano)) +
   labs(x = NULL,
-       categoria = NULL,
+       col = NULL,
        y = "% Sobre os egressos",
        title = "Percentual de ganhos de gratificação")-> p_evo_gratifica
 
