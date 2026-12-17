@@ -645,22 +645,37 @@ tab_p_funcao_filtro <-
   mutate(anomes = paste0(compet,'01') %>% as.Date("%Y%m%d") %>% as.yearmon(),
          ano = as.numeric(compet) %/% 100)
 
+tab_p_funcao_filtro <- 
+  tab_p_funcao_filtro %>%
+  group_by(compet,categoria) %>% 
+  mutate(n_total = sum(n)) %>% 
+  ungroup() %>% 
+  setDT
+     
+
 evos_funcao_mes_filtro <-
   evos_funcao_mes_filtro %>% 
   mutate(anomes = paste0(compet,'01') %>% as.Date("%Y%m%d") %>% as.yearmon(),
          ano = as.numeric(compet) %/% 100)
 
+lim_barras_fun <- 1.1*max(tab_p_funcao_filtro$n_total)
 
 # série temporal por categorias de interesse
 tab_p_funcao_filtro %>% 
   split(by = 'categoria') %>% 
   sapply(function(dt_){
     dt_ %>% 
-    filter(compet %in% lista_compet_funcoes$max_mes) %>% 
+      filter(compet %in% lista_compet_funcoes$max_mes) %>% 
       ggplot_cat(
-        aes(x = ano, y = p_nivel,fill =nivel_lideranca )
+        aes(x = ano, y = n,fill =nivel_lideranca )
         ) + 
+      ylim(c(0,lim_barras_fun))+
       geom_col(width = 0.8) + 
+      geom_text(
+        aes(y = n_total + 0.03*lim_barras_fun, label = n_total),
+        stat = "unique",
+        vjust = -0.5
+        ) +
       # geom_point(size = 1.2) +
       scale_x_continuous(breaks = as.numeric(lista_compet_funcoes$ano))+ 
       guides(fill = guide_legend(ncol = 2)) +
